@@ -1,5 +1,12 @@
 # Changelog
 
+## [6.17.0](https://github.com/vaam-apps/adam-gateway/compare/adam-gateway-v6.16.0...adam-gateway-v6.17.0) (2026-12-26)
+
+
+### Features
+
+* let an API key's statement pay for a person's chats ([#166](https://github.com/vaam-apps/adam-gateway/issues/166)) ([f608fe4](https://github.com/vaam-apps/adam-gateway/commit/f608fe4b479ee4efa8545fdf9aca9f695257225f))
+
 ## [6.16.0](https://github.com/vaam-apps/adam-gateway/compare/adam-gateway-v6.15.1...adam-gateway-v6.16.0) (2026-12-26)
 
 
