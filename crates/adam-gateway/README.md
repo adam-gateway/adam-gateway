@@ -38,6 +38,7 @@ The gateway serves no Gemini-compatible surface. It speaks that wire only to pro
 | `/openai/v1/models`, `/openai/v1/models/{id}`, `/anthropic/v1/models`, `/anthropic/v1/models/{id}` | |
 | Identity from the edge's headers: the verified mark and the account header; a request without them is a 401 | The verifier's realtime |
 | A cloud agent's signed call, checked here and billed to its run's account ([signed agents](#signed-agents), off by default) | |
+| A call made with an API key, billed to its person by the statement their device signed, up to its monthly limit ([key pledges](../../docs/key-pledges.md), off by default) | WebSockets with a key |
 | A call in a shared project, billed to the project's owner by the owner's signed statement, up to the limits it names ([projects](../../docs/projects.md), off by default) | WebSockets in a project |
 | Usage facts (tokens, model, provider, account, timings) as an OpenTelemetry log record, from a JSON body and from the final stream event | The collector's price table, so a record has no cost yet |
 | `llm_streams_active`, `llm_flush_delay_seconds`, `llm_flush_late_total`, the GenAI metrics and spans; `/healthz`, `/readyz` | The load test of the study; key reload |
@@ -240,6 +241,8 @@ Each is a trait with a first adapter and a fake in `testkit`.
 | `UsageSink` | `usage` | `OtelLogSink`, `JsonLinesSink` |
 | `Billing` (`record_usage`) | `debit` | `DebitQueue` and `DebitingSink` over `adam-billing`; `FakeBilling` in tests |
 | `BudgetSource` | `budget`, `budget_treasury` | `TreasuryBudget`: adam-treasury's `getAllowed` through `adam-billing`. `Unwired` when the file names no source |
+| `KeyGate` | `key_pledge::gate` | `KeyLedger`: whether a key's signed statement holds, over the ledger, the signature check and the denials ([key pledges](../../docs/key-pledges.md)) |
+| `Revocations` | `key_pledge::revocations` | `RedisRevocations`: the denials in the edge's Redis. `MemoryRevocations` and `key_revocations_conformance` in `testkit` |
 | `ProjectAccess` | `project::access` | `HttpProjectAccess`: the orchestrator says who is of a shared project and who owns it, on every call. `FakeProjectAccess` and the `project_access_conformance!` macro in `testkit` ([projects](../../docs/projects.md)) |
 | `PledgeVerifier` | `project::pledge` | `SignedAgents`: who signed a project owner's statement |
 | `CallerIdentity` | `identity` | `EdgeHeaders`, `OpenForDevelopment` |

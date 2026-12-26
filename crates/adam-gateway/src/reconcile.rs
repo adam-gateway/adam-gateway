@@ -401,6 +401,7 @@ fn usage_record(record: &Value) -> Option<UsageRecord> {
             project_id: project.to_owned(),
             member_id: member.to_owned(),
             currency: currency.to_owned(),
+            api_key_id: text(record, "api_key_id").map(str::to_owned),
         }),
         _ => {
             tracing::warn!(

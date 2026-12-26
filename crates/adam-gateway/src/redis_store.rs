@@ -247,6 +247,17 @@ impl RedisStore {
         self.command(&get).await
     }
 
+    /// `MGET` of three keys of one slot: each one's text, or `None` when there is no such key.
+    ///
+    /// # Errors
+    /// [`StoreError`].
+    pub async fn get_three(&self, keys: &[String; 3]) -> Result<[Option<String>; 3], StoreError> {
+        let mut get = redis::cmd("MGET");
+        get.arg(keys);
+        let values: (Option<String>, Option<String>, Option<String>) = self.command(&get).await?;
+        Ok(values.into())
+    }
+
     /// `DEL key`: whether the key existed.
     ///
     /// # Errors

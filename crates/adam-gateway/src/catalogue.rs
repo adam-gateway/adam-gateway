@@ -821,6 +821,7 @@ mod tests {
             thread_id: None,
             message_id: None,
             project: None,
+            key: None,
         }
     }
 

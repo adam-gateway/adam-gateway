@@ -22,8 +22,9 @@ use axum::routing::{get, put};
 use axum::{Extension, Router};
 use serde_json::{Value, json};
 
-use super::budget::{KeepError, ProjectLedger};
+use super::budget::ProjectLedger;
 use super::pledge::{Pledge, is_uuid};
+use crate::agreement::KeepError;
 use crate::own_keys::internal::{
     Authenticator, Inner, admit_signed, cbor, failure, no_content, read,
 };

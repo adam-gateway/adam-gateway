@@ -3,41 +3,32 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use adam_billing::{
-    Allowed, Billing, BillingError, BudgetMonth, BudgetQuestion, BudgetTerms,
-    Caller as BillingCaller, ErrorClass, MemberSpend, Stamp,
-};
+use adam_billing::{Allowed, Billing, BillingError, BudgetMonth, MemberSpend};
 use async_trait::async_trait;
 
 use super::ProjectCall;
 use super::pledge::{Pledge, PledgeError, PledgeVerifier};
+use crate::agreement::{Agreement, AgreementLedger, KeepError, stamp};
 use crate::budget::{BudgetDecision, BudgetSource, BudgetUnavailable, ProjectStop};
 use crate::identity::Caller;
-
-/// Why a statement was not kept.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum KeepError {
-    /// Its signature does not hold, its signer is not the owner, or the ledger does not take its terms.
-    Refused,
-    /// The ledger holds a higher revision, or this one with other terms.
-    Stale,
-    /// The keys or the ledger did not answer.
-    Unavailable,
-}
 
 /// The ledger's budgets of projects, set only from statements whose signature holds.
 #[derive(Clone)]
 pub struct ProjectLedger {
-    billing: Arc<dyn Billing>,
+    ledger: AgreementLedger,
     verifier: Arc<dyn PledgeVerifier>,
-    subject: Arc<str>,
 }
 
-fn stamp(owner: &str, subject: &str) -> BillingCaller {
-    BillingCaller::Edge(Stamp {
+fn agreement(owner: &str, pledge: &Pledge) -> Agreement {
+    Agreement {
+        budget: pledge.project.clone(),
         owner: owner.to_owned(),
-        subject: subject.to_owned(),
-    })
+        currency: pledge.currency.clone(),
+        revision: pledge.revision,
+        cap_micros: pledge.monthly_limit,
+        member_cap_micros: pledge.person_limit,
+        reference: pledge.reference(),
+    }
 }
 
 impl ProjectLedger {
@@ -50,9 +41,8 @@ impl ProjectLedger {
         subject: &str,
     ) -> Self {
         Self {
-            billing,
+            ledger: AgreementLedger::new(billing, subject),
             verifier,
-            subject: subject.into(),
         }
     }
 
@@ -75,36 +65,7 @@ impl ProjectLedger {
             tracing::warn!("a project's statement was refused: its signer is not the owner named");
             return Err(KeepError::Refused);
         }
-        let terms = BudgetTerms {
-            budget: pledge.project.clone(),
-            owner: signer.clone(),
-            currency: pledge.currency.clone(),
-            revision: pledge.revision,
-            cap_micros: pledge.monthly_limit,
-            member_cap_micros: pledge.person_limit,
-            reference: pledge.reference(),
-        };
-        match self
-            .billing
-            .set_budget(&stamp(&signer, &self.subject), &terms)
-            .await
-        {
-            Ok(_replayed) => Ok(()),
-            Err(error) => {
-                let kept = match (error.class(), error.rule()) {
-                    (_, Some("budget_revision")) => KeepError::Stale,
-                    // The ledger read the terms and does not take them: a currency it does not count in.
-                    (ErrorClass::Invalid, Some(_)) => KeepError::Refused,
-                    _ => KeepError::Unavailable,
-                };
-                tracing::warn!(
-                    class = error.word(),
-                    rule = error.rule(),
-                    "adam-treasury did not take a project's budget"
-                );
-                Err(kept)
-            }
-        }
+        self.ledger.set(&agreement(&signer, pledge)).await
     }
 
     /// What each person spent on the project in a month, of what `owner` paid.
@@ -112,31 +73,17 @@ impl ProjectLedger {
     /// # Errors
     /// The ledger's.
     pub async fn usage(&self, month: &BudgetMonth) -> Result<Vec<MemberSpend>, BillingError> {
-        self.billing
+        self.ledger
+            .billing()
             .budget_usage(&stamp(&month.owner, &month.owner), month)
             .await
     }
 
     async fn ask(&self, sender: &str, call: &ProjectCall) -> Result<Allowed, BudgetUnavailable> {
-        let question = BudgetQuestion {
-            budget: call.pledge.project.clone(),
-            owner: call.owner.clone(),
-            currency: call.pledge.currency.clone(),
-            revision: call.pledge.revision,
-            reference: call.pledge.reference(),
-            member: sender.to_owned(),
-        };
-        self.billing
-            .budget_allowed(&stamp(&call.owner, sender), &question)
+        self.ledger
+            .ask(sender, &agreement(&call.owner, &call.pledge))
             .await
-            .map_err(|error| {
-                tracing::warn!(
-                    class = error.word(),
-                    rule = error.rule(),
-                    "a project's budget could not be read from adam-treasury"
-                );
-                BudgetUnavailable
-            })
+            .map_err(|_| BudgetUnavailable)
     }
 
     async fn decide(

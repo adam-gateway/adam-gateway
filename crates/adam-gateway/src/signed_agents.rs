@@ -33,6 +33,9 @@
 //!    `prompt_signature_invalid` (503 `signature_unavailable` when Redis does not answer).
 //! 6. The envelope's signature verifies under that key, for use 2 and `prompt.audience`: else 403 `prompt_signature_invalid`.
 //!
+//! **A call made with an API key** has the key's signed statement in `Prompt-User-Signature`. Of the steps above only 1 and 4 are
+//! for it, and the binding must parse; then [`crate::key_pledge`] decides on the statement.
+//!
 //! The caller is then the person: `account_id` is the prompt record's `sub`, and `azp` is the workload record's `device`
 //! (`chat` for the agent; `<namespace>/<serviceaccount>` for the orchestrator's leaf). The thread and the message the binding names go to the log and the usage event. The identity
 //! headers a request carries (`x-edge-*`, `x-account-id`), the run id and both prompt headers are removed before the call
@@ -65,6 +68,9 @@ use bytes::Bytes;
 use http_body_util::BodyExt as _;
 
 use crate::identity::Caller;
+use crate::key_pledge::gate::{KeyGate, KeyPledgeVerifier};
+use crate::key_pledge::pledge::{KeyPledge, USE_KEY_PLEDGE};
+use crate::key_pledge::{KeyCall, KeyRefusal};
 use crate::project::access::ProjectAccess;
 use crate::project::pledge::{Pledge, PledgeError, PledgeVerifier, USE_PLEDGE};
 use crate::project::{self, PROJECT_PLEDGE, ProjectCall, ProjectRefusal};
@@ -126,6 +132,10 @@ pub enum SignedRefusal {
     ProjectPledgeRequired,
     /// The orchestrator did not say who is of the project.
     ProjectUnavailable,
+    /// The call carries the statement of an API key that does not hold ([`crate::key_pledge`]), or keys are off.
+    KeyRefused,
+    /// Whether a key's statement holds could not be read.
+    KeyUnavailable,
 }
 
 /// The outcome of the signed path, for the handler: the caller, or why there is none. The handler reads it in place of
@@ -143,6 +153,7 @@ pub struct SignedAgents {
     verify_timeout: Duration,
     any_agent_workloads: Vec<String>,
     projects: Option<Arc<dyn ProjectAccess>>,
+    keys: Option<Arc<dyn KeyGate>>,
 }
 
 /// What [`SignedAgents::new`] needs beside its verifier.
@@ -168,6 +179,8 @@ pub struct SignedAgentsSettings {
 struct Prompt {
     msg: cose::Msg,
     binding: Binding,
+    /// The statement of an API key, when that is what came in the envelope's place. Steps 2, 3, 5 and 6 are not for it.
+    key: Option<KeyPledge>,
 }
 
 impl SignedAgents {
@@ -183,6 +196,51 @@ impl SignedAgents {
             verify_timeout: settings.verify_timeout,
             any_agent_workloads: settings.any_agent_workloads,
             projects: None,
+            keys: None,
+        }
+    }
+
+    /// Take the calls of API keys, asking `gate` whether a key's statement holds. Without it such a call is refused.
+    #[must_use]
+    pub fn with_keys(mut self, gate: Arc<dyn KeyGate>) -> Self {
+        self.keys = Some(gate);
+        self
+    }
+
+    /// The check of a key statement's signature: the same records, denylists and audience as a prompt's.
+    #[must_use]
+    pub fn statement_keys(&self) -> StatementKeys {
+        StatementKeys {
+            verifier: self.verifier.clone(),
+            audience: self.prompt_audience.clone(),
+        }
+    }
+
+    /// The call of the key whose statement came in the envelope's place, when the statement holds now.
+    async fn key_call(
+        &self,
+        pledge: KeyPledge,
+        headers: &HeaderMap,
+    ) -> Result<KeyCall, SignedRefusal> {
+        let refuse = |reason: &str| {
+            tracing::info!(reason, "a key's call was refused");
+            SignedRefusal::KeyRefused
+        };
+        let Some(gate) = &self.keys else {
+            return Err(refuse("off"));
+        };
+        // A project counts what its members signed, and nobody signed this message.
+        if headers.contains_key(PROJECT_PLEDGE) {
+            return Err(refuse("project"));
+        }
+        let now = self.verifier.now();
+        if pledge.signed_at > now.saturating_add(IAT_AHEAD_SECS) || pledge.end <= now {
+            return Err(refuse("ended"));
+        }
+        match gate.check(&pledge).await {
+            Ok(stop) => Ok(KeyCall { pledge, stop }),
+            Err(KeyRefusal::Refused) => Err(refuse("statement")),
+            Err(KeyRefusal::Unavailable) => Err(SignedRefusal::KeyUnavailable),
         }
     }
 
@@ -238,6 +296,14 @@ impl SignedAgents {
         };
         let msg = cose::parse(&envelope, true).map_err(|_| SignedRefusal::PromptInvalid)?;
         let bound = Binding::parse(&binding).map_err(|_| SignedRefusal::PromptInvalid)?;
+        // An envelope's payload is a digest of 32 bytes and never reads as a statement, nor the other way round.
+        if let Some(key) = KeyPledge::read(&msg, envelope) {
+            return Ok(Prompt {
+                msg,
+                binding: bound,
+                key: Some(key),
+            });
+        }
         if msg.payload.as_deref() != Some(sha256(&binding).as_slice()) {
             return Err(SignedRefusal::PromptInvalid);
         }
@@ -250,6 +316,7 @@ impl SignedAgents {
         Ok(Prompt {
             msg,
             binding: bound,
+            key: None,
         })
     }
 
@@ -260,7 +327,7 @@ impl SignedAgents {
         parts: &axum::http::request::Parts,
         body: Body,
     ) -> (Result<Caller, SignedRefusal>, Bytes, Option<String>) {
-        let prompt = match self.read_prompt(&parts.headers) {
+        let mut prompt = match self.read_prompt(&parts.headers) {
             Ok(prompt) => prompt,
             Err(refusal) => {
                 tracing::info!(reason = "prompt", "a signed call was refused");
@@ -306,7 +373,18 @@ impl SignedAgents {
             );
             return (Err(SignedRefusal::PromptInvalid), Bytes::new(), None);
         }
-        let person = tokio::time::timeout_at(deadline, self.person(&prompt)).await;
+        // The key's check has a budget of its own: it asks the ledger too.
+        let key = match prompt.key.take() {
+            None => None,
+            Some(pledge) => match self.key_call(pledge, &parts.headers).await {
+                Ok(call) => Some(call),
+                Err(refusal) => return (Err(refusal), Bytes::new(), None),
+            },
+        };
+        let person = match &key {
+            Some(call) => Ok(Ok(call.pledge.person.clone())),
+            None => tokio::time::timeout_at(deadline, self.person(&prompt)).await,
+        };
         let account_id = match person {
             Ok(Ok(account_id)) => account_id,
             Ok(Err(reason)) => {
@@ -335,18 +413,20 @@ impl SignedAgents {
         };
         let id = |value: String| crate::identity::usable(&value).then_some(value);
         let caller = Caller {
-            // The `sub` of the person's prompt record, which this path verified: the one person id of the call.
+            // The `sub` of the person's prompt record, which this path verified, or the person whose key's statement the ledger
+            // holds: the one person id of the call.
             person_id: Some(account_id.clone()),
             account_id,
             azp: Some(identity.device),
             thread_id: id(prompt.binding.thread),
             message_id: id(prompt.binding.msg),
             project,
+            key,
         };
         tracing::info!(
             thread_id = caller.thread_id.as_deref().unwrap_or("-"),
             message_id = caller.message_id.as_deref().unwrap_or("-"),
-            "a signed agent call is billed to the person who signed its prompt, or to its project's owner"
+            "a signed agent call is billed to the person who signed its prompt or its key's statement, or to its project's owner"
         );
         (Ok(caller), bytes, content_type)
     }
@@ -504,6 +584,46 @@ impl PledgeVerifier for SignedAgents {
         msg.verify(&record.key, USE_PLEDGE, vec![text(&self.prompt_audience)])
             .map_err(refused)?;
         Ok(record.sub.clone())
+    }
+}
+
+/// The check of a key statement's signature ([`SignedAgents::statement_keys`]).
+pub struct StatementKeys {
+    verifier: Verifier,
+    audience: String,
+}
+
+#[async_trait::async_trait]
+impl KeyPledgeVerifier for StatementKeys {
+    async fn verify(&self, pledge: &KeyPledge) -> Result<(), KeyRefusal> {
+        let refused = |reason: Reason| {
+            tracing::info!(reason = reason.as_str(), "a key's statement was refused");
+            match prompt_refused(reason) {
+                SignedRefusal::Unavailable => KeyRefusal::Unavailable,
+                _ => KeyRefusal::Refused,
+            }
+        };
+        let msg = cose::parse(&pledge.statement, true).map_err(refused)?;
+        // Its revision is bounded by its own time: one signed far ahead would refuse every later statement of the key.
+        let now = self.verifier.now();
+        if msg.iat > now.saturating_add(IAT_AHEAD_SECS) || pledge.end <= now {
+            return Err(refused(Reason::Expired));
+        }
+        let record = self
+            .verifier
+            .prompt_record(&msg.kid, &PLEDGE_KINDS)
+            .await
+            .map_err(refused)?;
+        msg.verify(&record.key, USE_KEY_PLEDGE, vec![text(&self.audience)])
+            .map_err(refused)?;
+        // Who pays, and whose removal ends the statement: neither on the statement's word alone.
+        if record.sub != pledge.person || record.device != pledge.device {
+            tracing::warn!(
+                "a key's statement was refused: it names another person or device than its signer's"
+            );
+            return Err(KeyRefusal::Refused);
+        }
+        Ok(())
     }
 }
 

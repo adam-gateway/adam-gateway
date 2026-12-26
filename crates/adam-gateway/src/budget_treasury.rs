@@ -54,7 +54,8 @@ impl TreasuryBudget {
 impl BudgetSource for TreasuryBudget {
     async fn check(&self, caller: &Caller) -> Result<BudgetDecision, BudgetUnavailable> {
         // A project call is never answered from the sender's account: `project::budget::ProjectBudget` asks for it.
-        if caller.project.is_some() {
+        // Nor is a key's, whose limit was read with its statement.
+        if caller.project.is_some() || caller.key.is_some() {
             return Err(BudgetUnavailable);
         }
         let id = &caller.account_id;

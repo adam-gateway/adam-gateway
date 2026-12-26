@@ -35,6 +35,9 @@ pub enum GatewayError {
     /// The call is of a shared project and its owner does not pay for it now ([`crate::project`], ADR-AG-0013).
     #[error("the project's owner does not pay for this call now")]
     ProjectStopped(crate::budget::ProjectStop),
+    /// The API key's limit of the month is reached ([`crate::key_pledge`]).
+    #[error("the key's limit of the month is reached")]
+    KeyLimitReached,
     /// The project already has `projects.maxInFlight` metered calls in flight.
     #[error("project busy")]
     ProjectBusy {
@@ -277,6 +280,13 @@ impl GatewayError {
                 "The account's balance is spent. Add credit to continue.".to_owned(),
             ),
             Self::ProjectStopped(stop) => stopped_parts(*stop),
+            Self::KeyLimitReached => (
+                StatusCode::PAYMENT_REQUIRED,
+                "insufficient_quota",
+                "key_limit_reached",
+                None,
+                "The API key's limit for this month is reached. Its owner can raise it.".to_owned(),
+            ),
             Self::ProjectBusy { max } => (
                 StatusCode::TOO_MANY_REQUESTS,
                 "rate_limit_error",
@@ -682,6 +692,17 @@ fn signed_parts(
             "project_unavailable",
             None,
             "The project could not be checked right now. Retry shortly.".to_owned(),
+        ),
+        SignedRefusal::KeyRefused => denied(
+            "key_refused",
+            "The API key's signed statement was refused: it ended, was revoked with its key or its device, or is not the one in force.",
+        ),
+        SignedRefusal::KeyUnavailable => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "service_unavailable",
+            "key_unavailable",
+            None,
+            "The API key could not be checked right now. Retry shortly.".to_owned(),
         ),
         SignedRefusal::NotAnAgent => denied(
             "agent_key_required",

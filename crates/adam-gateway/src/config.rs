@@ -133,6 +133,8 @@ pub struct FileConfig {
     pub speech: SpeechSection,
     /// A person's own model keys (ADR 0137). Off when absent.
     pub own_keys: Option<crate::own_keys::config::OwnKeysSection>,
+    /// API keys that write to a person's chats, up to a signed limit ([`crate::key_pledge`]). Off when absent.
+    pub key_pledges: Option<crate::key_pledge::config::KeyPledgesSection>,
     /// Shared projects, paid by their owner (ADR-AG-0013). Off when absent.
     pub projects: Option<crate::project::config::ProjectsSection>,
 }
@@ -2125,6 +2127,7 @@ impl Rules for FileConfig {
         errors.extend(self.responses.background.rules());
         errors.extend(crate::own_keys::config::rules(self));
         errors.extend(crate::project::config::rules(self));
+        errors.extend(crate::key_pledge::config::rules(self));
         if self.listen.port == Some(0) {
             errors.push(FileError::rule(
                 "listen.port",
@@ -3068,6 +3071,8 @@ pub struct Config {
     pub speech: crate::transcriptions::SpeechSettings,
     /// A person's own model keys (`ownKeys`), when the file turns them on.
     pub own_keys: Option<crate::own_keys::config::OwnKeysSettings>,
+    /// API keys that write to a person's chats (`keyPledges`), when the file turns them on.
+    pub key_pledges: Option<crate::key_pledge::config::KeyPledgesSettings>,
     /// Shared projects (`projects`), when the file turns them on.
     pub projects: Option<crate::project::config::ProjectsSettings>,
     /// The limits of the speech synthesis door (`speech.synthesis`).
@@ -3573,6 +3578,7 @@ impl Config {
             BasePath::parse(file.listen.base_path.as_deref().unwrap_or("/")).unwrap_or_default();
         let own_keys = crate::own_keys::config::resolve(file, &mut errors);
         let projects = crate::project::config::resolve(file, &mut errors);
+        let key_pledges = crate::key_pledge::config::resolve(file);
         let catalog = match base_path.catalog(&file.catalog).build() {
             Ok(catalog) => Some(catalog),
             Err(faults) => {
@@ -3635,6 +3641,7 @@ impl Config {
             ),
             signed_agents,
             own_keys,
+            key_pledges,
             projects,
             limits,
             responses,

@@ -1283,6 +1283,7 @@ async fn signed_stand_in(
                 thread_id: Some("thread-1".to_owned()),
                 message_id: None,
                 project: None,
+                key: None,
             }),
             _ => None,
         }
