@@ -836,6 +836,7 @@ fn a_debit_that_waits_keeps_its_project_and_one_from_before_projects_still_reads
         project_id: "00000000-0000-4000-8000-000000000001".into(),
         member_id: "acc_member".into(),
         currency: "EXA".into(),
+        api_key_id: None,
     });
     let batch = Batch::of(&usage, Utc::now()).unwrap();
     let kept: Batch = serde_json::from_str(&serde_json::to_string(&batch).unwrap()).unwrap();

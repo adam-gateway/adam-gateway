@@ -763,12 +763,19 @@ async fn the_batch_rebuilt_from_a_live_record_is_the_one_the_live_debit_sent() {
         project_id: "00000000-0000-4000-8000-000000000001".into(),
         member_id: "acc-member".into(),
         currency: "EXA".into(),
+        api_key_id: None,
+    };
+    let key = adam_gateway::usage::ProjectUse {
+        member_id: "acc-1".into(),
+        api_key_id: Some("key_a1".into()),
+        ..project.clone()
     };
     for (cache_write_meter, project) in [
         (false, None),
         (true, None),
         (false, Some(project.clone())),
         (true, Some(project)),
+        (false, Some(key)),
     ] {
         let logs = InMemoryLogExporter::default();
         let pipelines = Pipelines::with_exporters(
@@ -830,11 +837,7 @@ async fn the_batch_rebuilt_from_a_live_record_is_the_one_the_live_debit_sent() {
         sent.sort_by(|a, b| a.event_id.cmp(&b.event_id));
         assert!(!sent.is_empty());
         // The owner is charged, for the member who spent.
-        let member = if project.is_some() {
-            "acc-member"
-        } else {
-            "acc-1"
-        };
+        let member = project.as_ref().map_or("acc-1", |p| p.member_id.as_str());
         assert!(sent.iter().all(|e| e.owner == "acc-1"
             && e.member == member
             && e.budget.is_some() == project.is_some()));

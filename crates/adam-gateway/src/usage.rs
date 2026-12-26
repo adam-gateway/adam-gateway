@@ -107,15 +107,19 @@ pub struct UsageEvent {
     pub voice: Option<String>,
 }
 
-/// The project part of a usage record ([`crate::project`]). It never says in which chat.
+/// The budget part of a usage record: a shared project's ([`crate::project`]), which never says in which chat, or an API key's
+/// ([`crate::key_pledge`]), whose `member_id` is the account itself.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct ProjectUse {
-    /// The project: the budget the debit is spent on.
+    /// The budget the debit is spent on: the project, or the budget of the key ([`crate::key_pledge::pledge::budget_of`]).
     pub project_id: String,
     /// The person who sent the message.
     pub member_id: String,
-    /// The currency of the project's budget.
+    /// The currency of the budget.
     pub currency: String,
+    /// The API key, when the budget is a key's and no project's.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub api_key_id: Option<String>,
 }
 
 impl UsageEvent {
@@ -321,6 +325,9 @@ impl UsageSink for OtelLogSink {
             attributes.push(("project_id".into(), project.project_id.into()));
             attributes.push(("member_id".into(), project.member_id.into()));
             attributes.push(("currency".into(), project.currency.into()));
+            if let Some(key) = project.api_key_id {
+                attributes.push(("api_key_id".into(), key.into()));
+            }
         }
         if let Some(azp) = event.azp {
             attributes.push(("azp".into(), azp.into()));

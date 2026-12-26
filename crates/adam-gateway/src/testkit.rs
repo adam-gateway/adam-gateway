@@ -596,6 +596,7 @@ pub fn caller(account_id: &str) -> Caller {
         thread_id: None,
         message_id: None,
         project: None,
+        key: None,
     }
 }
 
@@ -716,6 +717,103 @@ macro_rules! file_source_conformance {
             }
         }
     };
+}
+
+/// The denials of API keys in memory ([`crate::key_pledge::revocations::Revocations`]), kept as the Redis adapter reads them. They
+/// can be taken down.
+#[derive(Debug, Default)]
+pub struct MemoryRevocations {
+    values: Mutex<std::collections::BTreeMap<String, String>>,
+    down: std::sync::atomic::AtomicBool,
+}
+
+impl MemoryRevocations {
+    /// Nothing is denied.
+    #[must_use]
+    pub fn new() -> std::sync::Arc<Self> {
+        std::sync::Arc::new(Self::default())
+    }
+
+    /// Write one denial: its name with no prefix ([`crate::key_pledge::revocations::deny_keys`]), and its value.
+    pub async fn deny(&self, name: &str, value: &str) {
+        self.values
+            .lock()
+            .await
+            .insert(name.to_owned(), value.to_owned());
+    }
+
+    /// Make every call fail (`true`) or answer again (`false`).
+    pub fn set_down(&self, down: bool) {
+        self.down.store(down, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+#[async_trait]
+impl crate::key_pledge::revocations::Revocations for MemoryRevocations {
+    async fn ended(
+        &self,
+        pledge: &crate::key_pledge::pledge::KeyPledge,
+    ) -> Result<bool, crate::key_pledge::revocations::RevocationsUnavailable> {
+        use crate::key_pledge::revocations::{RevocationsUnavailable, deny_keys, ends};
+        if self.down.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(RevocationsUnavailable);
+        }
+        let values = self.values.lock().await;
+        let [person, key, device] = deny_keys("", pledge);
+        Ok(ends(
+            pledge,
+            values.contains_key(&person),
+            values.contains_key(&key),
+            values.get(&device).map(String::as_str),
+        ))
+    }
+}
+
+/// The conformance suite of the [`crate::key_pledge::revocations::Revocations`] port. Every adapter runs it:
+///
+/// ```ignore
+/// key_revocations_conformance(&adapter, &pledge, async |name, value| write_it(name, value).await).await;
+/// ```
+///
+/// `deny` writes one denial by its name with no prefix. `pledge` must have none yet. It checks that nothing ends a statement by
+/// itself, that another key's, person's or device's denial does not, that a device's removal ends only what it signed until then,
+/// and that a revoked key ends it.
+///
+/// # Panics
+/// When the adapter does not conform.
+pub async fn key_revocations_conformance(
+    adapter: &dyn crate::key_pledge::revocations::Revocations,
+    pledge: &crate::key_pledge::pledge::KeyPledge,
+    deny: impl AsyncFn(String, String),
+) {
+    use crate::key_pledge::revocations::deny_keys;
+    let [person, key, device] = deny_keys("", pledge);
+    assert_eq!(adapter.ended(pledge).await, Ok(false), "nothing denied");
+    let mut other = pledge.clone();
+    other.key.push('x');
+    other.device.push('x');
+    for name in &deny_keys("", &other)[1..] {
+        deny(name.clone(), "1".to_owned()).await;
+    }
+    assert_eq!(adapter.ended(pledge).await, Ok(false), "another's denial");
+    deny(device.clone(), (pledge.signed_at - 1).to_string()).await;
+    assert_eq!(
+        adapter.ended(pledge).await,
+        Ok(false),
+        "signed after the device was removed: it was added again"
+    );
+    deny(device, pledge.signed_at.to_string()).await;
+    assert_eq!(adapter.ended(pledge).await, Ok(true), "the device went");
+    let mut later = pledge.clone();
+    later.signed_at += 1;
+    assert_eq!(adapter.ended(&later).await, Ok(false), "signed since");
+    deny(key, "1".to_owned()).await;
+    assert_eq!(adapter.ended(&later).await, Ok(true), "the key went");
+    let mut second = later;
+    second.key.push('y');
+    assert_eq!(adapter.ended(&second).await, Ok(false), "another key");
+    deny(person, "1".to_owned()).await;
+    assert_eq!(adapter.ended(&second).await, Ok(true), "the person went");
 }
 
 /// A [`crate::project::access::ProjectAccess`] in memory: who may count which chat for which project. It can be taken down.

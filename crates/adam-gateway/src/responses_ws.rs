@@ -145,6 +145,11 @@ pub(crate) async fn upgrade(
     };
     // The orchestrator is asked once for each request, and a socket stays open for hours: a person who left the project would go
     // on at its owner's cost. A project call is a request of its own.
+    // So is a key's: whether it still holds, and its limit, are read once for each request too.
+    if caller.key.is_some() {
+        return GatewayError::Signed(crate::signed_agents::SignedRefusal::KeyRefused)
+            .into_response();
+    }
     if caller.project.is_some() {
         return GatewayError::Signed(crate::signed_agents::SignedRefusal::ProjectRefused)
             .into_response();

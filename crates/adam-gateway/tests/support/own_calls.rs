@@ -1109,6 +1109,7 @@ impl adam_gateway::identity::CallerIdentity for PersonOnEdge {
                 thread_id: None,
                 message_id: None,
                 project: None,
+                key: None,
             }),
             _ => Err(adam_gateway::identity::IdentityError::Missing),
         }

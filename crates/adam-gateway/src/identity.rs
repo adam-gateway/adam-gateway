@@ -38,6 +38,9 @@ pub struct Caller {
     /// The shared project the call counts for ([`crate::project`]). Its owner then pays, and never `account_id`, which stays
     /// the person who sent it. Only the signed path sets one.
     pub project: Option<crate::project::ProjectCall>,
+    /// The API key the call was made with ([`crate::key_pledge`]): `account_id` pays, up to the key's limit. Only the signed path
+    /// sets one, and never beside a project.
+    pub key: Option<crate::key_pledge::KeyCall>,
 }
 
 /// Whose spend a call is, for the usage record and the debit: what [`Caller::billed`] answers.
@@ -45,7 +48,7 @@ pub struct Caller {
 pub struct Billed {
     /// The account that pays.
     pub account_id: String,
-    /// The project it is spent in, and who spent it there.
+    /// The budget it is spent on, and who spent it: a project's, or an API key's of the account itself.
     pub project: Option<crate::usage::ProjectUse>,
     /// The kind of client that signed.
     pub azp: Option<String>,
@@ -68,12 +71,13 @@ impl Caller {
     }
 
     /// The person whose own model keys this call may use: the verified person who spends their own account. In a project
-    /// everything counts for its owner, so nobody's own key is used there.
+    /// everything counts for its owner, so nobody's own key is used there. Nor with an API key: what a provider bills on the
+    /// person's own account counts towards no limit they signed.
     #[must_use]
     pub fn own_person(&self) -> Option<&str> {
-        self.person_id
-            .as_deref()
-            .filter(|person| self.project.is_none() && *person == self.account_id)
+        self.person_id.as_deref().filter(|person| {
+            self.project.is_none() && self.key.is_none() && *person == self.account_id
+        })
     }
 
     /// Whose spend the call is. A project's owner sees what each person spent and never in which chat, and a usage record is
@@ -82,8 +86,13 @@ impl Caller {
     pub fn billed(self) -> Billed {
         match self.project {
             None => Billed {
+                project: self.key.map(|call| crate::usage::ProjectUse {
+                    project_id: call.pledge.budget(),
+                    member_id: self.account_id.clone(),
+                    currency: call.pledge.currency,
+                    api_key_id: Some(call.pledge.key),
+                }),
                 account_id: self.account_id,
-                project: None,
                 azp: self.azp,
                 thread_id: self.thread_id,
                 message_id: self.message_id,
@@ -94,6 +103,7 @@ impl Caller {
                     project_id: call.pledge.project,
                     member_id: self.account_id,
                     currency: call.pledge.currency,
+                    api_key_id: None,
                 }),
                 azp: self.azp,
                 thread_id: None,
@@ -199,6 +209,7 @@ impl CallerIdentity for EdgeHeaders {
             thread_id: None,
             message_id: None,
             project: None,
+            key: None,
         })
     }
 }
@@ -232,6 +243,7 @@ impl CallerIdentity for OpenForDevelopment {
             thread_id: None,
             message_id: None,
             project: None,
+            key: None,
         }))
     }
 }

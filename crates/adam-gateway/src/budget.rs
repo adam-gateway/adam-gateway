@@ -10,6 +10,7 @@ use async_trait::async_trait;
 
 use crate::error::GatewayError;
 use crate::identity::Caller;
+use crate::key_pledge::KeyStop;
 use crate::telemetry::Telemetry;
 
 /// What the gateway does with the balance.
@@ -103,12 +104,34 @@ impl BudgetGate {
         }
     }
 
+    fn admit_key(&self, stop: Option<KeyStop>) -> Result<(), GatewayError> {
+        if self.mode == BudgetMode::Off {
+            // The file cannot have keys and no budget.
+            return Err(GatewayError::BudgetUnavailable);
+        }
+        let word = if stop.is_some() {
+            "exhausted"
+        } else {
+            "allowed"
+        };
+        self.telemetry.budget_decision(self.mode.word(), word);
+        match stop {
+            None => Ok(()),
+            Some(KeyStop::Limit) => Err(GatewayError::KeyLimitReached),
+            Some(KeyStop::Balance) => Err(GatewayError::BudgetExhausted),
+        }
+    }
+
     /// Let the call through or refuse it.
     ///
     /// # Errors
     /// [`GatewayError::BudgetExhausted`] (enforce, empty balance) or
     /// [`GatewayError::BudgetUnavailable`] (enforce, unreadable balance).
     pub async fn admit(&self, caller: &Caller) -> Result<(), GatewayError> {
+        // What a key may spend was read with its statement, on the signed path ([`crate::key_pledge::gate`]).
+        if let Some(call) = &caller.key {
+            return self.admit_key(call.stop);
+        }
         if self.mode == BudgetMode::Off {
             // Nobody asked the owner's budget, so nobody may say the owner pays. The file cannot have both.
             return match caller.project {

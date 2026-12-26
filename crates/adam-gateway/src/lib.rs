@@ -32,6 +32,7 @@
 //! ([`signed_agents`]). The gateway reads no environment variable: everything comes from one YAML file (ADR-0053). It holds no credential for adam-treasury either:
 //! adam-treasury runs in its headers mode, and the gateway forwards the caller's edge identity.
 
+pub mod agreement;
 pub mod anthropic;
 pub mod api;
 pub mod audio;
@@ -64,6 +65,7 @@ pub mod image_convert;
 pub mod in_flight;
 pub mod input_files;
 pub mod input_tokens;
+pub mod key_pledge;
 pub mod limits;
 pub mod matrix;
 pub mod messages;

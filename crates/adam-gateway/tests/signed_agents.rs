@@ -1698,6 +1698,7 @@ mod isolation {
             thread_id: None,
             message_id: None,
             project: None,
+            key: None,
         };
         let names = |models: Vec<Arc<adam_gateway::catalogue::ModelEntry>>| {
             models.iter().map(|m| m.id.clone()).collect::<Vec<_>>()

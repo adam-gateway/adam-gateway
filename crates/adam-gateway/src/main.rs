@@ -19,6 +19,8 @@ use adam_gateway::debit::{DebitQueue, DebitingSink};
 use adam_gateway::debit_outbox::{Outbox, OutboxStore, RedisOutbox, Resender};
 use adam_gateway::identity::{CallerIdentity, OpenForDevelopment};
 use adam_gateway::in_flight::{InFlight, ProviderCap, RedisInFlight};
+use adam_gateway::key_pledge::gate::KeyLedger;
+use adam_gateway::key_pledge::revocations::RedisRevocations;
 use adam_gateway::limits::ModelLimits;
 use adam_gateway::project::budget::{ProjectBudget, ProjectLedger};
 use adam_gateway::provider::{ModelProvider, OpenAiCompatible, TransportMode, UpstreamWire};
@@ -391,13 +393,22 @@ async fn run(config: Config, telemetry: Telemetry) -> Result<()> {
     let signed_agents = match &config.signed_agents {
         Some(settings) => {
             let signed = signed_agents(settings).await?;
-            Some(Arc::new(match &config.projects {
+            let signed = match &config.projects {
                 Some(projects) => signed.with_projects(project_access(projects)?),
                 None => signed,
-            }))
+            };
+            Some(match &key_ledger(&config, &signed).await? {
+                Some(ledger) => (
+                    Arc::new(signed.with_keys(Arc::new(ledger.clone()))),
+                    Some(ledger.clone()),
+                ),
+                None => (Arc::new(signed), None),
+            })
         }
         None => None,
     };
+    let (signed_agents, key_ledger) = signed_agents.unzip();
+    let key_ledger = key_ledger.flatten();
     let budget: Arc<dyn BudgetSource> = match &config.treasury {
         Some(settings) => Arc::new(treasury(settings)?),
         None => {
@@ -480,7 +491,8 @@ async fn run(config: Config, telemetry: Telemetry) -> Result<()> {
         )),
         None => configured,
     };
-    // The internal APIs, each on a listener of its own, which the edge never reaches: the own keys' and the projects'.
+    // The internal APIs, each on a listener of its own, which the edge never reaches: the own keys', the projects' and the
+    // key statements'.
     let mut internal: Vec<(&'static str, std::net::SocketAddr, axum::Router)> = Vec::new();
     if let (Some(keys), Some(signed), Some(settings)) =
         (&own_keys, &signed_agents, &config.own_keys)
@@ -498,6 +510,15 @@ async fn run(config: Config, telemetry: Telemetry) -> Result<()> {
             "projects",
             settings.internal,
             adam_gateway::project::internal::router(ledger, signed.clone()),
+        ));
+    }
+    if let (Some(ledger), Some(signed), Some(settings)) =
+        (key_ledger, &signed_agents, &config.key_pledges)
+    {
+        internal.push((
+            "keyPledges",
+            settings.internal,
+            adam_gateway::key_pledge::internal::router(ledger, signed.clone()),
         ));
     }
     let gateway = Arc::new(Gateway {
@@ -592,6 +613,36 @@ fn project_access(
         )
         .context("building the client of the projects' access")?,
     ))
+}
+
+/// The budgets of API keys (`keyPledges`): the ledger, the signature check of the signed path, and the denials in the edge's Redis.
+async fn key_ledger(config: &Config, signed: &SignedAgents) -> Result<Option<KeyLedger>> {
+    let (Some(settings), Some(agents), Some(treasury)) =
+        (&config.key_pledges, &config.signed_agents, &config.treasury)
+    else {
+        return Ok(None);
+    };
+    let redis = RedisStore::connect(
+        agents.redis_url.expose(),
+        &agents.redis_prefix,
+        agents.redis_timeout,
+        agents.redis_ca.clone(),
+        agents.redis_cluster,
+    )
+    .await
+    .map_err(|_| {
+        anyhow!("the edge's Redis did not answer at start (identity.signedAgents.redis)")
+    })?;
+    tracing::info!(
+        "keyPledges is on: a call made with an API key is paid by the person whose device signed the key's limit"
+    );
+    Ok(Some(KeyLedger::new(
+        Arc::new(treasury_client(treasury)?),
+        &settings.ledger_subject,
+        Arc::new(signed.statement_keys()),
+        Arc::new(RedisRevocations::new(redis, agents.redis_prefix.clone())),
+        treasury.timeout,
+    )))
 }
 
 /// The own keys (`ownKeys`): the directory in Redis, the read-only vault, the fixed hosts of the providers.
