@@ -126,6 +126,8 @@ pub enum Field {
     FunctionTools,
     /// `tools` that are hosted tools (web search, file search, code interpreter, MCP, computer use).
     HostedTools,
+    /// `tool_choice` of type `allowed_tools`: which of the listed tools the model may call now.
+    AllowedTools,
     /// `text.format` of `json_object` or `json_schema`.
     StructuredOutput,
     /// `reasoning.effort`.
@@ -136,13 +138,14 @@ pub enum Field {
 
 impl Field {
     /// Every field, in the order of the table.
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::PreviousResponseId,
         Self::Conversation,
         Self::Background,
         Self::Store,
         Self::FunctionTools,
         Self::HostedTools,
+        Self::AllowedTools,
         Self::StructuredOutput,
         Self::ReasoningEffort,
         Self::ForeignCompaction,
@@ -158,6 +161,7 @@ impl Field {
             Self::Store => "`store`",
             Self::FunctionTools => "`tools` (function)",
             Self::HostedTools => "`tools` (hosted)",
+            Self::AllowedTools => "`tool_choice` (`allowed_tools`)",
             Self::StructuredOutput => "`text.format` (JSON)",
             Self::ReasoningEffort => "`reasoning.effort`",
             Self::ForeignCompaction => "`compaction` item in `input`",
@@ -295,6 +299,8 @@ pub fn field(wire: UpstreamWire, field: Field) -> Cell {
         ),
         (Field::FunctionTools, Responses) => cell(Pass, "as it is"),
         (Field::FunctionTools, _) => cell(Pass, "translated"),
+        (Field::AllowedTools, Responses) => cell(Pass, "as it is"),
+        (Field::AllowedTools, _) => cell(Pass, "only those tools are sent"),
         (Field::HostedTools, Responses) => cell(Pass, "as it is"),
         (Field::HostedTools, _) => cell(Refuse(UNSUPPORTED), ""),
         (Field::StructuredOutput, Responses) => cell(Pass, "as it is"),

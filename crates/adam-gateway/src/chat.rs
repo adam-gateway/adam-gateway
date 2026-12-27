@@ -9,7 +9,8 @@
 //! `provider_together` and `provider_mistral`. [`SelfHosted`] is the `chat_completions` wire, for a self-hosted server,
 //! whose differences stay in its `chat` block ([`ChatFlavour`]).
 
-use std::collections::BTreeMap;
+use std::borrow::Cow;
+use std::collections::{BTreeMap, BTreeSet};
 
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -187,10 +188,74 @@ pub fn base_chat_request_replaying_reasoning(
     chat_request(body, Some(reasoning_key))
 }
 
+/// A create whose `tool_choice` is `allowed_tools`, as the same create with only those tools and the choice's own `mode`
+/// (`auto` or `required`); any other create as it is. The other providers' wires have no such choice, and a tool that is
+/// not sent cannot be called, so the restriction holds. With no tool left, `auto` sends neither tools nor a choice.
+///
+/// # Errors
+/// [`Unsupported`] for a mode or an entry the gateway does not know, and for `required` with no tool left.
+pub fn narrow_to_allowed_tools(
+    body: &Map<String, Value>,
+) -> Result<Cow<'_, Map<String, Value>>, Unsupported> {
+    let Some(choice) = body
+        .get("tool_choice")
+        .filter(|choice| choice.get("type").and_then(Value::as_str) == Some("allowed_tools"))
+    else {
+        return Ok(Cow::Borrowed(body));
+    };
+    let mode = choice
+        .get("mode")
+        .and_then(Value::as_str)
+        .filter(|mode| matches!(*mode, "auto" | "required"))
+        .ok_or("an allowed_tools choice whose mode is not `auto` or `required`")?;
+    let names = choice
+        .get("tools")
+        .and_then(Value::as_array)
+        .ok_or("an allowed_tools choice with no list of tools")?
+        .iter()
+        .map(|entry| {
+            (entry.get("type").and_then(Value::as_str) == Some("function"))
+                .then(|| entry.get("name").and_then(Value::as_str))
+                .flatten()
+                .ok_or("an allowed_tools entry that is not a named function")
+        })
+        .collect::<Result<BTreeSet<&str>, Unsupported>>()?;
+    let tools: Vec<Value> = body
+        .get("tools")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|tool| {
+            // A hosted tool stays, so the wire refuses it by name like in any other create.
+            tool.get("type").and_then(Value::as_str) != Some("function")
+                || tool
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .is_some_and(|name| names.contains(name))
+        })
+        .cloned()
+        .collect();
+    let mut narrowed = body.clone();
+    if tools.is_empty() {
+        if mode == "required" {
+            return Err(
+                "an allowed_tools choice that requires a call and allows no tool of the request",
+            );
+        }
+        narrowed.remove("tools");
+        narrowed.remove("tool_choice");
+    } else {
+        narrowed.insert("tools".into(), Value::Array(tools));
+        narrowed.insert("tool_choice".into(), json!(mode));
+    }
+    Ok(Cow::Owned(narrowed))
+}
+
 fn chat_request(
     body: &Map<String, Value>,
     reasoning_key: Option<&'static str>,
 ) -> Result<Map<String, Value>, Unsupported> {
+    let body = &*narrow_to_allowed_tools(body)?;
     // Reasoning waiting for the assistant message it belongs to.
     let mut pending = String::new();
     let give_reasoning = |message: &mut Value, pending: &mut String| {
@@ -1445,6 +1510,52 @@ mod tests {
         assert_eq!(chat["reasoning"], json!({"effort": "high"}));
         assert_eq!(chat["max_completion_tokens"], 50);
         assert!(chat.get("stream_options").is_none() && chat.get("max_tokens").is_none());
+    }
+
+    fn with_choice(choice: Value) -> Value {
+        json!({"model": "m", "input": "x", "tool_choice": choice, "tools": [
+            {"type": "function", "name": "read", "parameters": {"type": "object"}},
+            {"type": "function", "name": "delete", "parameters": {"type": "object"}},
+        ]})
+    }
+
+    fn chat_of(body: &Value) -> Result<Value, Unsupported> {
+        to_chat_request(body.as_object().unwrap(), ChatFlavour::default())
+    }
+
+    #[test]
+    fn allowed_tools_sends_only_those_tools_under_the_choices_mode() {
+        for mode in ["auto", "required"] {
+            let chat = chat_of(&with_choice(json!({"type": "allowed_tools", "mode": mode,
+                "tools": [{"type": "function", "name": "read"}]})))
+            .unwrap();
+            assert_eq!(chat["tool_choice"], mode);
+            let tools = chat["tools"].as_array().unwrap();
+            assert_eq!(tools.len(), 1);
+            assert_eq!(tools[0]["function"]["name"], "read");
+        }
+    }
+
+    #[test]
+    fn allowed_tools_that_leaves_no_tool_sends_none_unless_a_call_is_required() {
+        let nothing =
+            |mode: &str| with_choice(json!({"type": "allowed_tools", "mode": mode, "tools": []}));
+        let chat = chat_of(&nothing("auto")).unwrap();
+        assert!(chat.get("tools").is_none() && chat.get("tool_choice").is_none());
+        assert!(chat_of(&nothing("required")).is_err());
+    }
+
+    #[test]
+    fn an_allowed_tools_choice_the_gateway_cannot_read_is_refused() {
+        let read = json!([{"type": "function", "name": "read"}]);
+        for choice in [
+            json!({"type": "allowed_tools", "tools": read}),
+            json!({"type": "allowed_tools", "mode": "none", "tools": read}),
+            json!({"type": "allowed_tools", "mode": "auto"}),
+            json!({"type": "allowed_tools", "mode": "auto", "tools": [{"type": "web_search"}]}),
+        ] {
+            assert!(chat_of(&with_choice(choice.clone())).is_err(), "{choice}");
+        }
     }
 
     #[test]

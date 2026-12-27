@@ -854,6 +854,13 @@ impl GatewayError {
 
 impl IntoResponse for GatewayError {
     fn into_response(self) -> Response {
+        if let Self::Upstream(ProviderError::Unsupported(why)) = &self {
+            // A fixed sentence of ours: it names no value of the request.
+            tracing::warn!(
+                reason = *why,
+                "a request was refused: its provider's wire cannot carry it"
+            );
+        }
         let (status, ..) = self.parts();
         let retry_after = self.retry_after();
         let body = self.openai_body();

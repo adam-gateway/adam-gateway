@@ -12,7 +12,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
-use crate::chat::Unsupported;
+use crate::chat::{Unsupported, narrow_to_allowed_tools};
 use crate::event::{Ending, Event, WireDecoder};
 use crate::tokens::{ResponseMeta, Usage};
 
@@ -120,6 +120,7 @@ pub fn to_messages_request(
     body: &Map<String, Value>,
     settings: &AnthropicSettings,
 ) -> Result<Value, Unsupported> {
+    let body = &*narrow_to_allowed_tools(body)?;
     for key in ["previous_response_id", "conversation", "background"] {
         if body
             .get(key)

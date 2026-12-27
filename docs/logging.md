@@ -38,6 +38,11 @@ When a provider answers with HTTP 4xx or 5xx, the gateway logs it under one targ
 `provider_reason` and `provider_body` can quote the prompt or what the model wrote. Turn them on for a diagnosis and off
 after. The DEBUG and TRACE events are not built while their level is off.
 
+## A request the provider's wire cannot carry
+
+When an adapter has no place for a part of the request, the gateway answers `400` `unsupported_for_model` and calls no provider.
+It logs that at WARN with `reason`, a fixed sentence that names the part and never its value.
+
 ## Examples
 
 ```sh
