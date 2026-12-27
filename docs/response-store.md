@@ -36,3 +36,7 @@
   whole conversation again. The earlier `instructions` are not carried over, and reasoning items are dropped. `conversation` is still refused on a translated upstream. Without a store, nothing changes.
 - **Purge an account.** `adam-gateway --config FILE purge-account ACCOUNT_ID` deletes every key under the account's prefix (`SCAN`,
   every primary on a cluster) and prints how many went. It needs a Redis store.
+  A service that deletes accounts asks for the same with `DELETE /internal/accounts/{account}`, which `accountErase` turns on: a
+  listener of its own (`internal: { host, port }`, default port 3014) that the edge must never reach, and `token: { file }`, the
+  bearer token of the caller, at least 32 characters. Only `202` means erased. `401` is a missing or wrong token, `400` an id no
+  account can have, `503` a store that did not answer: ask again, the call can repeat. Tests: `tests/account_erase.rs`.
