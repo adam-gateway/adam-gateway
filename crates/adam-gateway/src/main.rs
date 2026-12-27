@@ -5,6 +5,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use adam_gateway::account_erase::Kept;
 use adam_gateway::api::{Gateway, MAX_BODY, router_under};
 use adam_gateway::budget::{BudgetGate, BudgetMode, BudgetSource, Unwired};
 use adam_gateway::budget_treasury::TreasuryBudget;
@@ -521,6 +522,19 @@ async fn run(config: Config, telemetry: Telemetry) -> Result<()> {
             adam_gateway::key_pledge::internal::router(ledger, signed.clone()),
         ));
     }
+    if let (Some(responses), Some(settings)) = (&responses, &config.account_erase) {
+        internal.push((
+            "accountErase",
+            settings.internal,
+            adam_gateway::account_erase::router(
+                Kept::new(
+                    Arc::clone(responses),
+                    debit_outbox(&config, store_redis.as_ref()),
+                ),
+                settings.token,
+            ),
+        ));
+    }
     let gateway = Arc::new(Gateway {
         catalogue,
         own_keys,
@@ -820,18 +834,18 @@ async fn purge_account(config: &Config, account: &str) -> Result<u64> {
             "responses.store is memory: its keys live in the serving process, and no other process can purge them"
         ));
     };
-    let store = response_store(settings, Some(redis.clone()));
-    let mut removed = store
-        .purge_account(account)
-        .await
-        .map_err(|_| anyhow!("the response store did not answer"))?;
-    if let Some(outbox) = config.treasury.as_ref().and_then(|t| t.outbox.as_ref()) {
-        removed += RedisOutbox::new(redis, outbox.prefix.clone())
-            .purge_account(account)
-            .await
-            .map_err(|_| anyhow!("the debit outbox did not answer"))?;
-    }
-    Ok(removed)
+    let outbox = debit_outbox(config, Some(&redis));
+    let kept = Kept::new(response_store(settings, Some(redis)), outbox);
+    Ok(kept.erase(account).await?)
+}
+
+/// The debits that wait in the response store's Redis, when the file has an outbox.
+fn debit_outbox(config: &Config, redis: Option<&RedisStore>) -> Option<Arc<dyn OutboxStore>> {
+    let outbox = config.treasury.as_ref()?.outbox.as_ref()?;
+    Some(Arc::new(RedisOutbox::new(
+        redis?.clone(),
+        outbox.prefix.clone(),
+    )))
 }
 
 /// The signed-agent path (`identity.signedAgents`): the edge's verifier over the edge's Redis, for the gateway's audience,

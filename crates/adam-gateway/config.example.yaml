@@ -180,7 +180,12 @@ catalog:
 #     maxEvents: 5000     # first events kept per response; past it only deltas are dropped (10 to 1000000)
 #
 # `adam-gateway --config FILE purge-account ACCOUNT_ID` deletes every key of one account, and its debits waiting in the
-# outbox, and prints how many went.
+# outbox, and prints how many went. A service that deletes accounts asks for the same over HTTP (off when absent;
+# docs/response-store.md): `DELETE /internal/accounts/{account}` with the token, on a port of its own that the edge must never
+# reach. Only 202 means erased.
+# accountErase:
+#   internal: { port: 3014 }
+#   token: { file: /secrets/account-erase/token }   # at least 32 characters
 
 # The Responses API's own settings. `websocket` is OpenAI's WebSocket mode (`responses.connect`): the gateway serves
 # `GET {openai}/responses` with an upgrade itself (ADR-AG-0002). Both keys are optional; the values are the defaults.

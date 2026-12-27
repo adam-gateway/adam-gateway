@@ -137,6 +137,8 @@ pub struct FileConfig {
     pub key_pledges: Option<crate::key_pledge::config::KeyPledgesSection>,
     /// Shared projects, paid by their owner (ADR-AG-0013). Off when absent.
     pub projects: Option<crate::project::config::ProjectsSection>,
+    /// The internal API that erases an account ([`crate::account_erase`]). Off when absent.
+    pub account_erase: Option<crate::account_erase::AccountEraseSection>,
 }
 
 /// `speech`: what the speech doors accept.
@@ -2128,6 +2130,7 @@ impl Rules for FileConfig {
         errors.extend(crate::own_keys::config::rules(self));
         errors.extend(crate::project::config::rules(self));
         errors.extend(crate::key_pledge::config::rules(self));
+        errors.extend(crate::account_erase::rules(self));
         if self.listen.port == Some(0) {
             errors.push(FileError::rule(
                 "listen.port",
@@ -3075,6 +3078,8 @@ pub struct Config {
     pub key_pledges: Option<crate::key_pledge::config::KeyPledgesSettings>,
     /// Shared projects (`projects`), when the file turns them on.
     pub projects: Option<crate::project::config::ProjectsSettings>,
+    /// The internal API that erases an account (`accountErase`), when the file turns it on.
+    pub account_erase: Option<crate::account_erase::AccountEraseSettings>,
     /// The limits of the speech synthesis door (`speech.synthesis`).
     pub synthesis: crate::synthesis::SynthesisSettings,
     /// The live dictation session's limits and timings (`speech.stream`).
@@ -3579,6 +3584,7 @@ impl Config {
         let own_keys = crate::own_keys::config::resolve(file, &mut errors);
         let projects = crate::project::config::resolve(file, &mut errors);
         let key_pledges = crate::key_pledge::config::resolve(file);
+        let account_erase = crate::account_erase::resolve(file, &mut errors);
         let catalog = match base_path.catalog(&file.catalog).build() {
             Ok(catalog) => Some(catalog),
             Err(faults) => {
@@ -3643,6 +3649,7 @@ impl Config {
             own_keys,
             key_pledges,
             projects,
+            account_erase,
             limits,
             responses,
             budget_mode: match BudgetModeSetting::parse(file.budget.mode.as_deref())
