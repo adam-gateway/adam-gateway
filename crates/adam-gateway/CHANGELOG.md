@@ -1,5 +1,12 @@
 # Changelog
 
+## [6.17.1](https://github.com/vaam-apps/adam-gateway/compare/adam-gateway-v6.17.0...adam-gateway-v6.17.1) (2026-12-27)
+
+
+### Bug Fixes
+
+* **gateway:** a restricted list of tools works on every wire ([#168](https://github.com/vaam-apps/adam-gateway/issues/168)) ([75264a3](https://github.com/vaam-apps/adam-gateway/commit/75264a3bf96a6d8d9203e8627b698f24a0f301dd))
+
 ## [6.17.0](https://github.com/vaam-apps/adam-gateway/compare/adam-gateway-v6.16.0...adam-gateway-v6.17.0) (2026-12-26)
 
 
