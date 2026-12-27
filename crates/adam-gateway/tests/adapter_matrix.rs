@@ -153,6 +153,11 @@ fn each_adapter_refuses_what_the_matrix_says_it_refuses() {
             json!({"tools": [{"type": "function", "name": "f", "parameters": {"type": "object"}}]}),
         ),
         (
+            Field::AllowedTools,
+            json!({"tools": [{"type": "function", "name": "f", "parameters": {"type": "object"}}],
+                "tool_choice": {"type": "allowed_tools", "mode": "auto", "tools": [{"type": "function", "name": "f"}]}}),
+        ),
+        (
             Field::ReasoningEffort,
             json!({"reasoning": {"effort": "low"}}),
         ),
