@@ -12,7 +12,7 @@ use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use adam_billing::{Billing, Call, ErrorClass, FakeBilling};
-use adam_gateway::debit::{Batch, DebitQueue, DebitSettings, DebitingSink};
+use adam_gateway::debit::{Batch, DebitQueue, DebitSettings, DebitingSink, audio_blocks};
 use adam_gateway::debit_outbox::{
     CLAIM, Entry, FIRST_REFUSAL_WAIT, MemoryOutbox, Outbox, OutboxSettings, OutboxStore, Pass,
     REFUSAL_WAIT, Reason, RedisOutbox, Resender,
@@ -412,6 +412,44 @@ async fn an_entry_of_a_uuid_v4_id_and_one_of_a_ulid_id_wait_and_are_sent_again()
     assert_eq!(ids, want);
 }
 
+/// A live dictation session is debited in blocks, whose ids are `<event_id>:seconds:<n>`. A block that leaves the queue waits in the
+/// outbox like any other debit, one entry per block, and is sent again under the same id.
+#[tokio::test]
+async fn a_block_of_a_live_dictation_waits_in_the_outbox_and_is_sent_again() {
+    let w = World::new(fast());
+    *w.billing.rejection.lock().await = Some((ErrorClass::Invalid, "unpriced_model".to_owned()));
+    let session = event("e-live", "acc_a");
+    for block in audio_blocks(131) {
+        w.queue.submit_block(&session, block);
+    }
+    let ids = ["e-live:seconds:0", "e-live:seconds:1", "e-live:seconds:2"];
+    let entries = w.wait_entries(3).await;
+    let mut kept: Vec<&str> = entries.iter().map(|e| e.batch.event_id.as_str()).collect();
+    kept.sort_unstable();
+    assert_eq!(kept, ids);
+
+    *w.billing.rejection.lock().await = None;
+    let at = later(Utc::now(), FIRST_REFUSAL_WAIT + Duration::from_secs(60));
+    w.resender.pass(at).await;
+    assert!(w.store.entries().await.is_empty());
+    let mut recorded: Vec<(String, i64)> = w
+        .billing
+        .recorded()
+        .await
+        .iter()
+        .map(|e| (e.event_id.clone(), e.quantity))
+        .collect();
+    recorded.sort_unstable();
+    assert_eq!(
+        recorded,
+        [
+            (ids[0].to_owned(), 60),
+            (ids[1].to_owned(), 60),
+            (ids[2].to_owned(), 11)
+        ]
+    );
+}
+
 #[tokio::test]
 async fn a_stop_with_a_full_queue_moves_what_is_left_to_the_outbox() {
     let w = World::new(DebitSettings {
@@ -799,6 +837,16 @@ async fn redis_suite(redis: RedisStore) {
         now,
     );
     assert!(outbox.put(&bad, None, now, CLAIM).await.is_err());
+
+    // A block of a live dictation: its id holds colons, and is read back whole from the due set.
+    let block = Entry::new(batch("e2:seconds:0", "acc_a"), Reason::Dropped, None, now);
+    outbox.put(&block, None, now, CLAIM).await.unwrap();
+    assert_eq!(
+        outbox.due(now, 10).await.unwrap(),
+        [(Reason::Dropped, "e2:seconds:0".to_owned())]
+    );
+    assert_eq!(outbox.purge_account("acc_a").await.unwrap(), 1);
+    assert!(outbox.get("e2:seconds:0").await.unwrap().is_none());
 
     two_replicas_send_one_entry_once(
         Arc::new(RedisOutbox::new(redis.clone(), format!("{prefix}r:"))),

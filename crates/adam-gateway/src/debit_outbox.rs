@@ -140,11 +140,21 @@ impl Entry {
 #[error("the debit outbox did not answer")]
 pub struct OutboxError;
 
-/// Whether `id` can be a key's last part: 1 to 128 of `A-Z a-z 0-9 _ -` (the gateway's event ids are 26-character ULID texts, and those of earlier versions 36-character UUIDs: both pass), and not the
-/// due set's name.
+/// Whether `id` can be a key's last part: a call's event id, or that of one block of a live dictation,
+/// `<event_id>:seconds:<n>` ([`crate::debit::AudioBlock::meter`]). An event id is 1 to 128 of `A-Z a-z 0-9 _ -` (the gateway's are
+/// 26-character ULID texts, and those of earlier versions 36-character UUIDs: both pass), and not the due set's name.
 #[must_use]
 pub fn valid_event_id(id: &str) -> bool {
-    id != DUE && crate::store::valid_response_id(id)
+    let call = match id.split_once(":seconds:") {
+        Some((call, block)) => {
+            if block.is_empty() || block.len() > 20 || !block.bytes().all(|b| b.is_ascii_digit()) {
+                return false;
+            }
+            call
+        }
+        None => id,
+    };
+    call != DUE && crate::store::valid_response_id(call)
 }
 
 /// The member of the due set for one entry.
@@ -995,6 +1005,11 @@ mod tests {
             parse_member("refused:0194f2c4-aaaa"),
             Some((Reason::Refused, "0194f2c4-aaaa".to_owned()))
         );
+        // A block of a live dictation keeps its whole id.
+        assert_eq!(
+            parse_member("dropped:e1:seconds:12"),
+            Some((Reason::Dropped, "e1:seconds:12".to_owned()))
+        );
         for bad in [
             "refused",
             "lost:e1",
@@ -1002,6 +1017,13 @@ mod tests {
             "dropped:a#claim",
             "stopped:due",
             "dropped:a:b",
+            "dropped:a:seconds",
+            "dropped:a:seconds:",
+            "dropped:a:seconds:x",
+            "dropped:a:seconds:1:seconds:2",
+            "dropped::seconds:1",
+            "dropped:due:seconds:1",
+            "dropped:a:seconds:1#claim",
         ] {
             assert!(parse_member(bad).is_none(), "{bad}");
         }
