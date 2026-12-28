@@ -631,6 +631,7 @@ async fn a_task_that_stopped_beating_reads_as_failed_and_is_written_so() {
         provider_model: None,
         background: true,
         previous: None,
+        tools: None,
     };
     store
         .put("acc_a", "resp_stale", &record, &[json!({"id": "msg_1"})])

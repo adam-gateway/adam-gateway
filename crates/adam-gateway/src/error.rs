@@ -20,6 +20,12 @@ pub enum GatewayError {
     /// The request is not a JSON object with a `model`.
     #[error("invalid request: {0}")]
     InvalidRequest(&'static str),
+    /// The body is over the limit once unpacked ([`crate::request_body`]).
+    #[error("the request body is over the limit")]
+    RequestTooLarge,
+    /// `"tools": "previous"`, and the stored response has no tools to take.
+    #[error("the stored response has no tools")]
+    PreviousToolsNotFound,
     /// No such model in the catalogue.
     #[error("the model does not exist")]
     ModelNotFound(String),
@@ -212,6 +218,20 @@ impl GatewayError {
                 "invalid_request",
                 None,
                 format!("The request is not valid: {why}."),
+            ),
+            Self::RequestTooLarge => (
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "invalid_request_error",
+                "request_too_large",
+                None,
+                "The request body is over the limit.".to_owned(),
+            ),
+            Self::PreviousToolsNotFound => (
+                StatusCode::NOT_FOUND,
+                "invalid_request_error",
+                "previous_tools_not_found",
+                Some("tools"),
+                "The previous response has no tools to use again. Send the list of tools.".to_owned(),
             ),
             Self::Audio(refusal) => (
                 StatusCode::from_u16(refusal.status).unwrap_or(StatusCode::BAD_REQUEST),

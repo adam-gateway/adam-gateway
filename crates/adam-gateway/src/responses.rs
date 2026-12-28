@@ -35,9 +35,20 @@ pub(crate) struct Keep {
     pub(crate) provider_model: String,
     /// The create's `previous_response_id`, as the caller sent it.
     pub(crate) previous: Option<String>,
+    /// The create's `tools`, as they go upstream.
+    pub(crate) tools: Vec<Value>,
 }
 
 impl Keep {
+    /// The create's tools, when `response` does not repeat them as they are: what [`StoredResponse::tools`] then holds.
+    pub(crate) fn tools_beside(&self, response: &Value) -> Option<Vec<Value>> {
+        let repeated = response
+            .get("tools")
+            .and_then(Value::as_array)
+            .map_or(&[][..], Vec::as_slice);
+        (repeated != self.tools).then(|| self.tools.clone())
+    }
+
     /// Write the final `Response` from a task of its own, so the caller is never delayed. A response with no usable id, or
     /// no store that answers, is a warning and a metric, never a failed call.
     pub(crate) fn persist(self, response: Value) {
@@ -75,6 +86,7 @@ impl Keep {
         if response.get("object").is_some_and(|o| o != "response") {
             return;
         }
+        let tools = self.tools_beside(&response);
         let record = StoredResponse {
             response,
             instructions: self.instructions,
@@ -83,6 +95,7 @@ impl Keep {
             provider_model: Some(self.provider_model),
             background: false,
             previous: self.previous,
+            tools,
         };
         if self
             .store
@@ -167,6 +180,14 @@ impl Capture {
 /// The most responses an emulated `previous_response_id` walks back through. A longer chain answers `response_not_found`,
 /// so the caller sends the whole conversation again and starts a new chain.
 const MAX_CHAIN: usize = 4096;
+
+/// The `tools` of a create that takes those of the response it continues, instead of the list (ADR-AG-0015).
+pub(crate) const PREVIOUS_TOOLS: &str = "previous";
+
+/// Whether the create says `"tools": "previous"`.
+pub(crate) fn asks_for_previous_tools(request: &Map<String, Value>) -> bool {
+    request.get("tools").and_then(Value::as_str) == Some(PREVIOUS_TOOLS)
+}
 
 /// What `previous_response_id` makes of a create, when the store holds the response.
 pub(crate) enum Continuation {

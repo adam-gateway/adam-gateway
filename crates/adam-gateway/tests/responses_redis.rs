@@ -60,6 +60,7 @@ fn record(id: &str) -> StoredResponse {
         provider_model: None,
         background: false,
         previous: None,
+        tools: None,
     }
 }
 

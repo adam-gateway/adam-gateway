@@ -103,6 +103,7 @@ async fn put(
         provider_model: None,
         background: false,
         previous: previous.map(str::to_owned),
+        tools: None,
     };
     store
         .put(account, &id, &record, inputs.as_array().unwrap())
