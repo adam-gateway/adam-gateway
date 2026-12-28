@@ -1,5 +1,12 @@
 # Changelog
 
+## [6.20.0](https://github.com/vaam-apps/adam-gateway/compare/adam-gateway-v6.19.0...adam-gateway-v6.20.0) (2026-12-28)
+
+
+### Features
+
+* the compact answer names the id a call is billed under (ADR-AG-0011) ([#182](https://github.com/vaam-apps/adam-gateway/issues/182)) ([9057fe4](https://github.com/vaam-apps/adam-gateway/commit/9057fe48a6ca67dce02c931ef9b06629e79c2493))
+
 ## [6.19.0](https://github.com/vaam-apps/adam-gateway/compare/adam-gateway-v6.18.3...adam-gateway-v6.19.0) (2026-12-28)
 
 
