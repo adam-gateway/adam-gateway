@@ -1,5 +1,12 @@
 # Changelog
 
+## [6.18.3](https://github.com/vaam-apps/adam-gateway/compare/adam-gateway-v6.18.2...adam-gateway-v6.18.3) (2026-12-28)
+
+
+### Bug Fixes
+
+* **responses:** name a compact answer by the id it is stored under ([#177](https://github.com/vaam-apps/adam-gateway/issues/177)) ([5d04acc](https://github.com/vaam-apps/adam-gateway/commit/5d04acc2d33a740dc2e3a25268112ad7b0542e49))
+
 ## [6.18.2](https://github.com/vaam-apps/adam-gateway/compare/adam-gateway-v6.18.1...adam-gateway-v6.18.2) (2026-12-28)
 
 
