@@ -1,5 +1,12 @@
 # Changelog
 
+## [6.18.1](https://github.com/vaam-apps/adam-gateway/compare/adam-gateway-v6.18.0...adam-gateway-v6.18.1) (2026-12-28)
+
+
+### Bug Fixes
+
+* **context:** read the context of an answer in a shared project ([#173](https://github.com/vaam-apps/adam-gateway/issues/173)) ([6b53b6d](https://github.com/vaam-apps/adam-gateway/commit/6b53b6de8607240232f3dcec3607c0dbd96c245c))
+
 ## [6.18.0](https://github.com/vaam-apps/adam-gateway/compare/adam-gateway-v6.17.1...adam-gateway-v6.18.0) (2026-12-27)
 
 
