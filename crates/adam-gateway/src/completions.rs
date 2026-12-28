@@ -1130,7 +1130,11 @@ pub(crate) async fn chat_completions(
                 .get("prompt_cache_key")
                 .and_then(Value::as_str)
                 .map(str::to_owned);
-            Ok(Built { request, cache_key })
+            Ok(Built {
+                request,
+                cache_key,
+                from_messages: false,
+            })
         },
     )
     .await;

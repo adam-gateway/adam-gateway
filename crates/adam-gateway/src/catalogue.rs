@@ -564,6 +564,41 @@ impl ModelEntry {
             .is_some_and(|r| !r.budgets.is_empty())
     }
 
+    /// The effort to send for a caller whose tool names Anthropic's levels whatever the model (the Messages door): the
+    /// asked one when the model lists it or names none, else the nearest below, else the lowest. `None` sends no effort,
+    /// so the model's default applies: for a level nobody knows, and for `none` on a model that does not list it.
+    #[must_use]
+    pub fn nearest_effort<'a>(&'a self, asked: &'a str) -> Option<&'a str> {
+        let listed = self
+            .extras
+            .reasoning
+            .as_ref()
+            .map_or(&[][..], |r| r.supported_efforts.as_slice());
+        if listed.iter().any(|e| e == asked) {
+            return Some(asked);
+        }
+        let rank = |effort: &str| REASONING_EFFORTS.iter().position(|e| *e == effort);
+        let wanted = rank(asked)?;
+        if asked == "none" {
+            return None;
+        }
+        if listed.is_empty() {
+            return Some(asked);
+        }
+        // `none` is no level of thinking: it is never the nearest one.
+        let levels = || {
+            listed
+                .iter()
+                .filter(|e| *e != "none")
+                .filter_map(|e| rank(e).map(|at| (at, e.as_str())))
+        };
+        levels()
+            .filter(|(at, _)| *at < wanted)
+            .max()
+            .or_else(|| levels().min())
+            .map(|(_, effort)| effort)
+    }
+
     /// Whether a caller's `reasoning.effort` is one this model lists. A model that names no efforts
     /// (or no `reasoning` at all) refuses nothing: the gateway only rejects what it was told is unsupported.
     #[must_use]
@@ -583,6 +618,28 @@ mod tests {
 
     use super::{Catalogue, ConfigCatalogue, ModelEntry, Upstream, usd_per_token, usd_per_unit};
     use crate::routing::{PickReason, RouteKey, Routing};
+
+    #[test]
+    fn an_effort_the_model_does_not_list_has_a_nearest_one() {
+        let mut model = entry("m");
+        assert_eq!(model.nearest_effort("medium"), Some("medium"), "lists none");
+        assert_eq!(model.nearest_effort("none"), None, "not known to take it");
+        model.extras.reasoning = Some(super::Reasoning {
+            supported_efforts: ["low", "high", "max"].map(str::to_owned).to_vec(),
+            ..super::Reasoning::default()
+        });
+        for (asked, given) in [
+            ("low", Some("low")),
+            ("medium", Some("low")),
+            ("xhigh", Some("high")),
+            ("max", Some("max")),
+            ("minimal", Some("low")),
+            ("none", None),
+            ("odd", None),
+        ] {
+            assert_eq!(model.nearest_effort(asked), given, "{asked}");
+        }
+    }
 
     fn entry(id: &str) -> ModelEntry {
         ModelEntry {

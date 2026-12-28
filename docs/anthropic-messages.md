@@ -49,10 +49,12 @@ Each Messages field maps to a Responses field, or the gateway applies it, or it 
 | `stream` | Chooses the answer's form. The provider call is always streamed |
 | `tools` | A custom tool (`name`, `description`, `input_schema`) becomes a function tool with `parameters`. `strict` is false unless the tool sets it |
 | `tool_choice` | `auto`, `any`, `none` and `tool` become `auto`, `required`, `none` and a named function. `disable_parallel_tool_use: true` becomes `parallel_tool_calls: false` |
-| `thinking` | `enabled` or `adaptive` asks the provider for its reasoning text (`reasoning.summary: auto`). `display: omitted` hides it. `disabled` and `between_tools` ask for nothing |
-| `output_config.effort` | Sent as `reasoning.effort`. A model whose catalogue entry lists efforts refuses another, as on `/openai/v1/responses` |
+| `thinking` | `enabled` or `adaptive` asks the provider for its reasoning text (`reasoning.summary: auto`). `display: omitted` hides the text and keeps the block (see below). `disabled` asks for no reasoning (`reasoning.effort: none`) from a model that lists `none`. `between_tools` asks for nothing |
+| `output_config.effort` | Sent as `reasoning.effort`. When the model's catalogue entry lists efforts and not this one, the nearest lower one is sent, else the lowest. `/openai/v1/responses` refuses instead |
+| `output_config.format` | A `json_schema` is sent as `text.format`, strict. Another type is refused |
+| `context_management` | Accepted when it only clears old thinking (`clear_thinking_…`), and nothing is cleared. Another edit is refused |
 | `metadata`, `top_k`, `service_tier`, `speed`, `cache_control`, `inference_geo`, `diagnostics` | Dropped |
-| `output_config.format`, `container`, `mcp_servers`, `context_management` | Refused |
+| `container`, `mcp_servers` | Refused |
 
 The gateway also sends `store: false`: a Messages caller holds its own conversation, so nothing is kept upstream.
 
@@ -63,15 +65,28 @@ The gateway also sends `store: false`: a Messages caller holds its own conversat
 | `text` | user, assistant | `input_text` or `output_text` in a message item |
 | `image`, base64 or URL | user | `input_image`, a base64 image as a `data:` URL |
 | `tool_use` | assistant | A `function_call` item; `input` is sent as the JSON string `arguments` |
-| `tool_result` | user | A `function_call_output` item; text content is joined by newlines |
-| `thinking`, `redacted_thinking` | assistant | Dropped |
-| `document`, `search_result`, server tool blocks, an image inside a `tool_result` | any | Refused |
+| `tool_result` | user | A `function_call_output` item. Text alone is joined by newlines; with an image or a document it is a list of parts. A `tool_reference` becomes a line that says the tool is available |
+| `document`, base64 or text | user | `input_file` with its bytes, which the provider's `files` rule reads or refuses, or `input_text` |
+| `thinking` | assistant | A `reasoning` item, when the gateway can read it (see below) |
+| `redacted_thinking` | assistant | Dropped |
+| `search_result`, server tool blocks | any | Refused |
 
-A message in `messages` with role `system` adds its text to the instructions. Blocks keep their order: text before a
+A message in `messages` with role `system` keeps its place, as a `developer` item. For a provider that speaks Responses its
+text joins the instructions, because a chat template may refuse a system message that is not the first. Blocks keep their order: text before a
 `tool_use` goes in a message item before the `function_call` item.
 
 `cache_control` on a block is ignored, so the gateway asks no provider to cache. `is_error` on a `tool_result` is not
 carried: the Responses wire has no place for it, so the model sees only the text.
+
+### Thinking that comes back
+
+Some models refuse a tool's result when the reasoning that led to the call is missing. So a caller returns the `thinking`
+blocks it got, as Anthropic asks, and the gateway sends their text to a provider that takes reasoning back (DeepInfra).
+The other providers' adapters drop it.
+
+With `display: omitted` the block's `thinking` is empty. Its `signature` is `adam1.` and the reasoning in base64url. That
+hides the text from a display. It is not encrypted, and it proves nothing. A block with no text and another signature is
+dropped.
 
 ## The answer
 
@@ -92,8 +107,8 @@ A whole answer is a `Message`:
 
 - `id` is the gateway's own, `msg_` and a UUID. `model` is the catalogue id the caller used.
 - `content` holds `text` and `tool_use` blocks in the order the model wrote them. A `thinking` block comes first when
-  the caller asked for thinking and the provider returned reasoning text. Its `signature` is empty: only Anthropic can
-  sign one.
+  the caller asked for thinking and the provider returned reasoning text. Its `signature` is empty, or holds the
+  reasoning when the caller asked for `display: omitted`.
 - A `tool_use` block's `input` is the model's arguments as an object. Arguments that are not a JSON object become `{}`.
 
 `stop_reason` comes from how the answer ended:
@@ -157,7 +172,7 @@ event: message_stop
 data: {"type":"message_stop"}
 ```
 
-The deltas are `text_delta`, `thinking_delta` and `input_json_delta`. The gateway's providers hand over a tool call
+The deltas are `text_delta`, `thinking_delta`, `signature_delta` (with `display: omitted`) and `input_json_delta`. The gateway's providers hand over a tool call
 whole, so a `tool_use` block carries its input in one `input_json_delta`. A `ping` goes after 15 seconds of silence.
 
 The counts come in `message_delta`, not in `message_start`, because most providers count at the end. Anthropic's
@@ -199,7 +214,6 @@ table. The gateway's own code is in `error.details.error_code`, where Anthropic 
 | No edge identity | 401 | `authentication_error` | `missing_identity` |
 | Not a Messages request, or a field the gateway refuses | 400 | `invalid_request_error` | `invalid_request` |
 | A model the catalogue does not hold | 404 | `not_found_error` | `model_not_found` |
-| A reasoning effort the model does not list | 400 | `invalid_request_error` | `reasoning_effort_not_supported` |
 | The balance is spent | 402 | `billing_error` | `budget_exhausted` |
 | The balance cannot be read, with the budget enforced | 503 | `api_error` | `budget_unavailable` |
 | The provider cannot be reached | 502 | `api_error` | `provider_unavailable` |
@@ -240,11 +254,9 @@ Each entry is a `ModelInfo`:
   reported.
 - Batches (`/v1/messages/batches`), token counting (`/v1/messages/count_tokens`) and the Files API.
 - Server tools (web search, web fetch, code execution, bash, text editor, computer use), MCP servers, containers, skills
-  and context management.
-- Structured output (`output_config.format`).
-- Extended thinking as Anthropic signs it. Reasoning text comes back as a `thinking` block with an empty signature.
-  A thinking block sent back is dropped. `budget_tokens` is not carried; `output_config.effort` is.
-- Citations, documents (PDF and text) and search results.
+  and context management other than clearing thinking.
+- Extended thinking as Anthropic signs it. A `signature` here proves nothing. `budget_tokens` is not carried; `output_config.effort` is.
+- Citations and search results.
 - `top_k` and `metadata.user_id`, which are dropped.
 - The compact stream (`Accept: application/cbor-seq`). Callers that want it use `/openai/v1/responses`.
 - `pause_turn` and `model_context_window_exceeded` as stop reasons: a context overflow is `max_tokens`.

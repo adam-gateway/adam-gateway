@@ -31,13 +31,15 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Extension, Json};
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use bytes::Bytes;
 use futures_util::{Stream, StreamExt as _};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use tokio::time::{Instant, sleep_until};
 
-use crate::api::{Answer, Gateway, Tapped, forward};
+use crate::api::{Answer, Built, Gateway, Tapped, forward};
 use crate::catalogue::ModelEntry;
 use crate::error::{GatewayError, anthropic_body};
 use crate::event::{Ending, Event};
@@ -54,6 +56,10 @@ pub const OPERATION: &str = "messages";
 const MAX_STOP_SEQUENCES: usize = 16;
 /// The longest stop sequence, in bytes. The gateway's own bound.
 const MAX_STOP_LEN: usize = 256;
+
+/// What a sealed thinking block's `signature` starts with: the rest is the reasoning's text in base64url. It is no secret
+/// and no proof: it only keeps the text out of a caller's display while the caller carries it back.
+const SEAL: &str = "adam1.";
 
 /// The routes, nested under the surface's prefix (`surfaces.anthropic.basePath`, default `/anthropic/v1`) by
 /// [`crate::api::router_under`]. The model list is public like the OpenAI surface's; the call needs the edge's identity.
@@ -75,6 +81,9 @@ pub struct Ask {
     /// Thinking was asked for and is to be shown: reasoning text becomes `thinking` blocks. Without it, reasoning
     /// text is dropped, as Anthropic returns no thinking block unasked.
     pub thinking: bool,
+    /// Thinking was asked for with `display: omitted`: a `thinking` block has no text and carries the reasoning in its
+    /// `signature` ([`SEAL`]), because some models refuse a tool's result without the reasoning that led to the call.
+    pub sealed: bool,
     /// `stop_sequences`, applied by the gateway to the answer's text.
     pub stop_sequences: Vec<String>,
 }
@@ -109,22 +118,141 @@ fn image(block: &Value) -> Result<Value, Refused> {
     Ok(json!({"type": "input_image", "image_url": url}))
 }
 
-/// A `tool_result`'s content as the text of a `function_call_output`.
-fn tool_output(content: Option<&Value>) -> Result<String, Refused> {
-    match content {
-        None | Some(Value::Null) => Ok(String::new()),
-        Some(Value::String(text)) => Ok(text.clone()),
-        Some(Value::Array(blocks)) => {
-            let mut texts = Vec::new();
-            for block in blocks {
-                if block.get("type").and_then(Value::as_str) != Some("text") {
-                    return Err("a tool_result with content other than text");
-                }
-                texts.push(text_of(block));
-            }
-            Ok(texts.join("\n"))
+/// A `document` block: a PDF by its bytes becomes an `input_file`, which the provider's `files` rule reads or refuses; a
+/// plain text source is text.
+fn document(block: &Value) -> Result<Value, Refused> {
+    let source = block
+        .get("source")
+        .ok_or("a document block without a source")?;
+    let data = || {
+        source
+            .get("data")
+            .and_then(Value::as_str)
+            .ok_or("a document block without data")
+    };
+    match source.get("type").and_then(Value::as_str) {
+        Some("base64") => {
+            let media = source
+                .get("media_type")
+                .and_then(Value::as_str)
+                .ok_or("a base64 document without a media_type")?;
+            let name = block
+                .get("title")
+                .and_then(Value::as_str)
+                .unwrap_or("document.pdf");
+            Ok(
+                json!({"type": "input_file", "filename": name, "file_data": format!("data:{media};base64,{}", data()?)}),
+            )
         }
-        Some(_) => Err("a tool_result whose content is neither text nor a list of blocks"),
+        Some("text") => Ok(json!({"type": "input_text", "text": data()?})),
+        _ => Err("a document whose source is neither base64 nor text"),
+    }
+}
+
+/// A `tool_result`'s content as the `output` of a `function_call_output`: a string when it is text alone, else a list of
+/// parts.
+fn tool_output(content: Option<&Value>) -> Result<Value, Refused> {
+    let blocks = match content {
+        None | Some(Value::Null) => return Ok(json!("")),
+        Some(Value::String(text)) => return Ok(json!(text)),
+        Some(Value::Array(blocks)) => blocks,
+        Some(_) => return Err("a tool_result whose content is neither text nor a list of blocks"),
+    };
+    let mut parts = Vec::new();
+    for block in blocks {
+        parts.push(match block.get("type").and_then(Value::as_str) {
+            Some("text") => json!({"type": "input_text", "text": text_of(block)}),
+            Some("image") => image(block)?,
+            Some("document") => document(block)?,
+            // The answer of a caller's own tool search. The tool itself is in `tools`, `defer_loading` or not.
+            Some("tool_reference") => {
+                let name = block
+                    .get("tool_name")
+                    .and_then(Value::as_str)
+                    .ok_or("a tool_reference without a tool_name")?;
+                json!({"type": "input_text", "text": format!("The tool {name} is available.")})
+            }
+            _ => {
+                return Err(
+                    "a tool_result with content other than text, images, documents and tool references",
+                );
+            }
+        });
+    }
+    if parts.iter().all(|part| part["type"] == "input_text") {
+        let texts: Vec<&str> = parts.iter().map(text_of).collect();
+        return Ok(json!(texts.join("\n")));
+    }
+    Ok(Value::Array(parts))
+}
+
+/// The reasoning a `thinking` block holds: its text, else what the gateway sealed in its `signature`. `None` for a block
+/// that only its maker can read.
+fn thinking_text(block: &Value) -> Option<String> {
+    let field = |key: &str| {
+        block
+            .get(key)
+            .and_then(Value::as_str)
+            .filter(|text| !text.is_empty())
+    };
+    field("thinking").map(str::to_owned).or_else(|| {
+        let sealed = field("signature")?.strip_prefix(SEAL)?;
+        String::from_utf8(URL_SAFE_NO_PAD.decode(sealed).ok()?).ok()
+    })
+}
+
+/// Sets the request's effort to the nearest one the model lists ([`ModelEntry::nearest_effort`]).
+pub(crate) fn fit_effort(entry: &ModelEntry, request: &mut Value) {
+    let Some(reasoning) = request.get_mut("reasoning").and_then(Value::as_object_mut) else {
+        return;
+    };
+    let Some(asked) = reasoning
+        .get("effort")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+    else {
+        return;
+    };
+    match entry.nearest_effort(&asked) {
+        Some(effort) => {
+            reasoning.insert("effort".into(), json!(effort));
+        }
+        None => {
+            reasoning.remove("effort");
+        }
+    }
+    if reasoning.is_empty()
+        && let Some(request) = request.as_object_mut()
+    {
+        request.remove("reasoning");
+    }
+}
+
+/// A Messages call for a provider that speaks Responses: it gets no reasoning made without an id of its own, and one system
+/// text, since a chat template may refuse a system message that is not the first.
+pub(crate) fn for_responses_upstream(request: &mut Map<String, Value>) {
+    crate::responses::drop_reasoning(request);
+    let mut texts: Vec<String> = Vec::new();
+    if let Some(Value::Array(items)) = request.get_mut("input") {
+        items.retain(|item| {
+            let system = item.get("role").and_then(Value::as_str) == Some("developer");
+            if system {
+                texts.extend(
+                    item["content"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .map(|part| text_of(part).to_owned()),
+                );
+            }
+            !system
+        });
+    }
+    if !texts.is_empty() {
+        if let Some(first) = request.get("instructions").and_then(Value::as_str) {
+            texts.insert(0, first.to_owned());
+        }
+        request.insert("instructions".into(), json!(texts.join("\n\n")));
     }
 }
 
@@ -150,6 +278,7 @@ fn turn(role: &str, content: &Value, input: &mut Vec<Value>) -> Result<(), Refus
                 match block.get("type").and_then(Value::as_str) {
                     Some("text") => parts.push(json!({"type": text_type, "text": text_of(block)})),
                     Some("image") if role == "user" => parts.push(image(block)?),
+                    Some("document") if role == "user" => parts.push(document(block)?),
                     Some("tool_use") if role == "assistant" => {
                         flush(role, &mut parts, input);
                         let id = block
@@ -177,12 +306,19 @@ fn turn(role: &str, content: &Value, input: &mut Vec<Value>) -> Result<(), Refus
                             json!({"type": "function_call_output", "call_id": id, "output": output}),
                         );
                     }
-                    // A thinking block cannot be checked anywhere but at Anthropic, and the gateway's own carry no
-                    // signature: it is dropped, as the Anthropic adapter drops a Responses `reasoning` item.
-                    Some("thinking" | "redacted_thinking") => {}
+                    // The provider's adapter sends it back or drops it, as it does with a Responses caller's.
+                    Some("thinking") if role == "assistant" => {
+                        flush(role, &mut parts, input);
+                        if let Some(text) = thinking_text(block) {
+                            input.push(json!({"type": "reasoning",
+                                "summary": [{"type": "summary_text", "text": text}]}));
+                        }
+                    }
+                    // Only its maker can read it.
+                    Some("redacted_thinking") => {}
                     _ => {
                         return Err(
-                            "a content block the gateway does not carry (it carries text, image, tool_use and tool_result)",
+                            "a content block the gateway does not carry (it carries text, image, document, thinking, tool_use and tool_result)",
                         );
                     }
                 }
@@ -198,16 +334,29 @@ fn turn(role: &str, content: &Value, input: &mut Vec<Value>) -> Result<(), Refus
 ///
 /// # Errors
 /// [`Refused`] for a request that is not a Messages request, or that asks for what the gateway does not carry:
-/// server tools, server-held state (`container`, `mcp_servers`, `context_management`), structured output, a
-/// document block, an image inside a tool result.
+/// server tools, server-held state (`container`, `mcp_servers`, a `context_management` edit that is not about thinking), a
+/// format other than a JSON schema.
 pub fn to_responses_request(body: &Value) -> Result<(Value, Ask), Refused> {
     let body = body.as_object().ok_or("the body is not a JSON object")?;
-    for key in ["container", "mcp_servers", "context_management"] {
+    for key in ["container", "mcp_servers"] {
         if body.get(key).is_some_and(|v| !v.is_null()) {
-            return Err(
-                "server-held features (`container`, `mcp_servers`, `context_management`) are not served",
-            );
+            return Err("server-held features (`container`, `mcp_servers`) are not served");
         }
+    }
+    // Clearing old thinking only saves input tokens: the caller loses nothing when it stays.
+    let edits = body.get("context_management").and_then(|c| c.get("edits"));
+    if edits
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .any(|edit| {
+            !edit
+                .get("type")
+                .and_then(Value::as_str)
+                .is_some_and(|kind| kind.starts_with("clear_thinking_"))
+        })
+    {
+        return Err("a `context_management` edit other than clearing thinking");
     }
     let model = body
         .get("model")
@@ -245,17 +394,20 @@ pub fn to_responses_request(body: &Value) -> Result<(Value, Ask), Refused> {
         let content = message.get("content").ok_or("a message with no content")?;
         match message.get("role").and_then(Value::as_str) {
             Some(role @ ("user" | "assistant")) => turn(role, content, &mut input)?,
-            // The reference lists a `system` role in `messages`: its text joins the instructions.
+            // The reference lists a `system` role in `messages`. It keeps its place, so what was sent before it stays the
+            // same to the provider's prompt cache.
             Some("system") => {
                 let mut items = Vec::new();
                 turn("user", content, &mut items)?;
-                for item in items {
-                    for part in item["content"].as_array().into_iter().flatten() {
-                        if part["type"] != "input_text" {
-                            return Err("a system message with content other than text");
-                        }
-                        instructions.push(text_of(part).to_owned());
+                for mut item in items {
+                    let text_only = item["content"]
+                        .as_array()
+                        .is_some_and(|parts| parts.iter().all(|p| p["type"] == "input_text"));
+                    if !text_only {
+                        return Err("a system message with content other than text");
                     }
+                    item["role"] = json!("developer");
+                    input.push(item);
                 }
             }
             _ => return Err("a message with no usable role"),
@@ -282,21 +434,30 @@ pub fn to_responses_request(body: &Value) -> Result<(Value, Ask), Refused> {
     }
 
     let mut reasoning = Map::new();
-    let mut thinking = false;
+    let (mut thinking, mut sealed, mut off) = (false, false, false);
     if let Some(config) = body.get("thinking").filter(|t| !t.is_null()) {
         match config.get("type").and_then(Value::as_str) {
             Some("enabled" | "adaptive") => {
                 // Ask for the reasoning's text. A provider that returns none returns no thinking block.
                 reasoning.insert("summary".into(), json!("auto"));
-                thinking = config.get("display").and_then(Value::as_str) != Some("omitted");
+                thinking = true;
+                sealed = config.get("display").and_then(Value::as_str) == Some("omitted");
             }
-            Some("disabled" | "between_tools") => {}
+            Some("disabled") => off = true,
+            Some("between_tools") => {}
             _ => return Err("a `thinking` type the gateway does not know"),
         }
     }
     if let Some(config) = body.get("output_config").filter(|c| !c.is_null()) {
-        if config.get("format").is_some_and(|f| !f.is_null()) {
-            return Err("structured output (`output_config.format`)");
+        if let Some(format) = config.get("format").filter(|f| !f.is_null()) {
+            let schema = format
+                .get("schema")
+                .filter(|_| format.get("type").and_then(Value::as_str) == Some("json_schema"))
+                .ok_or("an `output_config.format` that is not a JSON schema")?;
+            out.insert(
+                "text".into(),
+                json!({"format": {"type": "json_schema", "name": "answer", "schema": schema, "strict": true}}),
+            );
         }
         if let Some(effort) = config.get("effort").filter(|e| !e.is_null()) {
             // Messages' efforts (low, medium, high, xhigh, max) are all Responses efforts: the catalogue checks it.
@@ -305,6 +466,9 @@ pub fn to_responses_request(body: &Value) -> Result<(Value, Ask), Refused> {
                 .ok_or("`output_config.effort` is not a string")?;
             reasoning.insert("effort".into(), json!(effort));
         }
+    }
+    if off {
+        reasoning.insert("effort".into(), json!("none"));
     }
     if !reasoning.is_empty() {
         out.insert("reasoning".into(), Value::Object(reasoning));
@@ -387,6 +551,7 @@ pub fn to_responses_request(body: &Value) -> Result<(Value, Ask), Refused> {
     let ask = Ask {
         stream: body.get("stream").and_then(Value::as_bool) == Some(true),
         thinking,
+        sealed,
         stop_sequences,
     };
     Ok((Value::Object(out), ask))
@@ -454,6 +619,9 @@ pub struct Assembler {
     id: String,
     model: String,
     thinking: bool,
+    sealed: bool,
+    /// The reasoning of the open sealed block.
+    unseen: String,
     stops: StopScanner,
     open: Option<(Open, u64)>,
     next: u64,
@@ -491,6 +659,8 @@ impl Assembler {
             id: format!("msg_{}", uuid::Uuid::new_v4().simple()),
             model,
             thinking: ask.thinking,
+            sealed: ask.sealed,
+            unseen: String::new(),
             stops: StopScanner::new(ask.stop_sequences.clone()),
             open: None,
             next: 0,
@@ -517,6 +687,12 @@ impl Assembler {
 
     fn close(&mut self, out: &mut Vec<Value>) {
         if let Some((_, index)) = self.open.take() {
+            let unseen = std::mem::take(&mut self.unseen);
+            if !unseen.is_empty() {
+                let signature = format!("{SEAL}{}", URL_SAFE_NO_PAD.encode(unseen));
+                out.push(json!({"type": "content_block_delta", "index": index,
+                    "delta": {"type": "signature_delta", "signature": signature}}));
+            }
             out.push(json!({"type": "content_block_stop", "index": index}));
         }
     }
@@ -596,6 +772,10 @@ impl Assembler {
                     return;
                 }
                 let index = self.open_block(Open::Thinking, out);
+                if self.sealed {
+                    self.unseen.push_str(&piece);
+                    return;
+                }
                 out.push(json!({"type": "content_block_delta", "index": index, "delta": {"type": "thinking_delta", "thinking": piece}}));
             }
             Event::ToolCall {
@@ -1020,7 +1200,10 @@ async fn messages(
             let (request, asked) =
                 to_responses_request(&value).map_err(GatewayError::InvalidRequest)?;
             ask = asked;
-            Ok(request.into())
+            Ok(Built {
+                from_messages: true,
+                ..request.into()
+            })
         },
     )
     .await;
@@ -1214,6 +1397,7 @@ mod tests {
             Ask {
                 stream: true,
                 thinking: false,
+                sealed: false,
                 stop_sequences: vec!["END".into()]
             }
         );
@@ -1229,6 +1413,7 @@ mod tests {
             types,
             [
                 "message",
+                "reasoning",
                 "message",
                 "function_call",
                 "function_call_output"
@@ -1238,9 +1423,10 @@ mod tests {
             input[0]["content"][1]["image_url"],
             "data:image/png;base64,AAAA"
         );
-        assert_eq!(input[1]["content"][0]["type"], "output_text");
-        assert_eq!(input[2]["arguments"], "{\"city\":\"Paris\"}");
-        assert_eq!(input[3]["output"], "sunny");
+        assert_eq!(input[1]["summary"][0]["text"], "t");
+        assert_eq!(input[2]["content"][0]["type"], "output_text");
+        assert_eq!(input[3]["arguments"], "{\"city\":\"Paris\"}");
+        assert_eq!(input[4]["output"], "sunny");
     }
 
     #[test]
@@ -1259,10 +1445,15 @@ mod tests {
                 .is_err()
         );
         assert!(base(json!({"output_config": {"format": {"type": "json_schema"}}})).is_err());
+        assert!(base(json!({"output_config": {"format": {"type": "grammar"}}})).is_err());
+        assert!(
+            base(json!({"context_management": {"edits": [{"type": "compact_20260112"}]}})).is_err()
+        );
         assert!(base(json!({"mcp_servers": []})).is_err());
         assert!(
             base(json!({"messages": [{"role": "user", "content": [{"type": "document"}]}]}))
-                .is_err()
+                .is_err(),
+            "a document with no source"
         );
         let (request, ask) =
             base(json!({"thinking": {"type": "adaptive"}, "output_config": {"effort": "high"}}))
@@ -1272,6 +1463,156 @@ mod tests {
             request["reasoning"],
             json!({"summary": "auto", "effort": "high"})
         );
+    }
+
+    /// A request with only `extra` beside what every request needs.
+    fn converted(extra: &Value) -> (Value, Ask) {
+        let mut body =
+            json!({"model": "m", "max_tokens": 8, "messages": [{"role": "user", "content": "hi"}]});
+        for (key, value) in extra.as_object().unwrap() {
+            body[key] = value.clone();
+        }
+        to_responses_request(&body).expect("carried")
+    }
+
+    fn answered(ask: &Ask, events: Vec<Event>) -> (Vec<Value>, Value) {
+        let mut asm = Assembler::new(ask, "m".into());
+        let mut out = Vec::new();
+        asm.start(&mut out);
+        for event in events {
+            asm.on_event(event, &mut out);
+        }
+        let message = accumulate(&out).unwrap();
+        (out, message)
+    }
+
+    #[test]
+    fn omitted_thinking_comes_back_sealed_and_is_read_when_the_caller_returns_it() {
+        let (_, ask) = converted(&json!({"thinking": {"type": "adaptive", "display": "omitted"}}));
+        let call = Event::ToolCall {
+            call_id: "c1".into(),
+            name: "f".into(),
+            arguments: "{}".into(),
+        };
+        let (events, message) = answered(
+            &ask,
+            vec![
+                Event::Reasoning("é I ".into()),
+                Event::Reasoning("think".into()),
+                call,
+                done(),
+            ],
+        );
+        assert_eq!(
+            kinds(&events)[2..5],
+            [
+                "content_block_start:thinking",
+                "content_block_delta:signature_delta",
+                "content_block_stop"
+            ]
+        );
+        let block = &message["content"][0];
+        assert_eq!(block["thinking"], "", "the caller asked not to see it");
+        assert!(!events.iter().any(|e| e.to_string().contains("I think")));
+        let (request, _) = converted(&json!({"messages": [
+            {"role": "user", "content": "hi"},
+            {"role": "assistant", "content": message["content"]},
+            {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "c1", "content": "ok"}]}]}));
+        assert_eq!(
+            request["input"][1],
+            json!({"type": "reasoning", "summary": [{"type": "summary_text", "text": "é I think"}]})
+        );
+        assert_eq!(request["input"][2]["type"], "function_call");
+    }
+
+    #[test]
+    fn a_thinking_block_nobody_can_read_is_dropped() {
+        let (request, _) = converted(&json!({"messages": [
+            {"role": "user", "content": "hi"},
+            {"role": "assistant", "content": [
+                {"type": "thinking", "thinking": "", "signature": "EqQBCgIYAhIM"},
+                {"type": "thinking", "thinking": "", "signature": "adam1.not base64"},
+                {"type": "redacted_thinking", "data": "x"},
+                {"type": "text", "text": "hello"}]}]}));
+        assert_eq!(request["input"].as_array().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn disabled_thinking_asks_for_no_reasoning() {
+        let (request, ask) = converted(
+            &json!({"thinking": {"type": "disabled"}, "output_config": {"effort": "high"}}),
+        );
+        assert_eq!(request["reasoning"], json!({"effort": "none"}));
+        assert!(!ask.thinking);
+    }
+
+    #[test]
+    fn clearing_old_thinking_is_accepted_and_changes_nothing() {
+        let (request, _) = converted(&json!({"context_management":
+            {"edits": [{"type": "clear_thinking_20251015", "keep": "all"}]}}));
+        assert!(request.get("context_management").is_none());
+    }
+
+    #[test]
+    fn a_tool_result_keeps_its_images_documents_and_loaded_tools() {
+        let (request, _) = converted(&json!({"messages": [
+            {"role": "user", "content": [{"type": "document", "title": "a.pdf", "source":
+                {"type": "base64", "media_type": "application/pdf", "data": "AAAA"}}]},
+            {"role": "assistant", "content": [{"type": "tool_use", "id": "t", "name": "Read", "input": {}}]},
+            {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t", "content": [
+                {"type": "text", "text": "read"},
+                {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "BBBB"}},
+                {"type": "document", "source": {"type": "text", "media_type": "text/plain", "data": "plain"}},
+                {"type": "tool_reference", "tool_name": "WebFetch"}]}]}]}));
+        assert_eq!(
+            request["input"][0]["content"][0],
+            json!({"type": "input_file", "filename": "a.pdf", "file_data": "data:application/pdf;base64,AAAA"})
+        );
+        assert_eq!(
+            request["input"][2]["output"],
+            json!([
+                {"type": "input_text", "text": "read"},
+                {"type": "input_image", "image_url": "data:image/png;base64,BBBB"},
+                {"type": "input_text", "text": "plain"},
+                {"type": "input_text", "text": "The tool WebFetch is available."}])
+        );
+    }
+
+    #[test]
+    fn a_json_schema_format_goes_as_the_responses_text_format() {
+        let (request, _) = converted(&json!({"output_config": {"format":
+            {"type": "json_schema", "schema": {"type": "object"}}}}));
+        assert_eq!(
+            request["text"],
+            json!({"format": {"type": "json_schema", "name": "answer", "schema": {"type": "object"}, "strict": true}})
+        );
+    }
+
+    #[test]
+    fn a_system_message_keeps_its_place_unless_the_upstream_takes_one_system_text() {
+        let body = json!({"system": "be brief", "messages": [
+            {"role": "user", "content": "hi"},
+            {"role": "assistant", "content": [
+                {"type": "thinking", "thinking": "hm", "signature": ""}, {"type": "text", "text": "yes"}]},
+            {"role": "system", "content": "the date changed"},
+            {"role": "user", "content": "again"}]});
+        let (mut request, _) = converted(&body);
+        let kinds = |r: &Value| -> Vec<String> {
+            r["input"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|i| i["role"].as_str().unwrap_or("reasoning").to_owned())
+                .collect()
+        };
+        assert_eq!(request["instructions"], "be brief");
+        assert_eq!(
+            kinds(&request),
+            ["user", "reasoning", "assistant", "developer", "user"]
+        );
+        for_responses_upstream(request.as_object_mut().unwrap());
+        assert_eq!(request["instructions"], "be brief\n\nthe date changed");
+        assert_eq!(kinds(&request), ["user", "assistant", "user"]);
     }
 
     #[test]
@@ -1290,6 +1631,7 @@ mod tests {
         let ask = Ask {
             stream: true,
             thinking: true,
+            sealed: false,
             stop_sequences: Vec::new(),
         };
         let mut asm = Assembler::new(&ask, "m".into());
@@ -1342,6 +1684,7 @@ mod tests {
         let ask = Ask {
             stream: false,
             thinking: false,
+            sealed: false,
             stop_sequences: vec!["\n\nHuman:".into()],
         };
         let mut asm = Assembler::new(&ask, "m".into());

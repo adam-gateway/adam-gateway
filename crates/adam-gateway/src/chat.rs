@@ -15,6 +15,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
+use sha2::{Digest as _, Sha256};
 
 use crate::event::{Chunk, Ending, Event, WireDecoder};
 use crate::provider::UpstreamWire;
@@ -313,6 +314,75 @@ pub fn narrow_to_allowed_tools(
     Ok(Cow::Owned(narrowed))
 }
 
+/// The most characters a Chat Completions function name has (OpenAI's reference; what the other providers take is
+/// *unverified*).
+const MAX_FUNCTION_NAME: usize = 64;
+
+/// The Responses namespace whose tools are plain functions (Codex's `DEFAULT_FUNCTION_NAMESPACE`, read in its source at
+/// 0.180.0).
+const PLAIN_NAMESPACE: &str = "functions";
+
+/// The Chat Completions name of a function in a Responses `namespace`, which that wire has no place for:
+/// `{namespace}__{name}`, cut and closed with a hash of the whole when it is too long. The same pair always has the same name.
+fn function_name(namespace: Option<&str>, name: &str) -> String {
+    let Some(namespace) = namespace.filter(|n| !n.is_empty() && *n != PLAIN_NAMESPACE) else {
+        return name.to_owned();
+    };
+    let whole = format!("{namespace}__{name}");
+    if whole.len() <= MAX_FUNCTION_NAME {
+        return whole;
+    }
+    let hash = hex::encode(&Sha256::digest(whole.as_bytes())[..4]);
+    let kept: String = whole
+        .chars()
+        .filter(char::is_ascii)
+        .take(MAX_FUNCTION_NAME - hash.len() - 1)
+        .collect();
+    format!("{kept}_{hash}")
+}
+
+/// The name a Responses object (a `function_call` item, a `tool_choice`) gives its function, as Chat Completions has it.
+fn function_name_of(item: &Value) -> Value {
+    let field = |key: &str| item.get(key).and_then(Value::as_str);
+    field("name").map_or(Value::Null, |name| {
+        json!(function_name(field("namespace"), name))
+    })
+}
+
+/// The function tools of a create, in order, each with the namespace it is in.
+///
+/// # Errors
+/// [`Unsupported`] for a tool that is not a function, alone or in a namespace.
+fn function_tools(tools: &[Value]) -> Result<Vec<(Option<&str>, &Value)>, Unsupported> {
+    const HOSTED: Unsupported = "a hosted tool (only function tools cross to Chat Completions)";
+    let kind = |tool: &Value| tool.get("type").and_then(Value::as_str).map(str::to_owned);
+    let mut functions = Vec::new();
+    for tool in tools {
+        match kind(tool).as_deref() {
+            Some("function") => functions.push((None, tool)),
+            Some("namespace") => {
+                let name = tool
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .ok_or("a tool namespace without a name")?;
+                for member in tool
+                    .get("tools")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                {
+                    if kind(member).as_deref() != Some("function") {
+                        return Err(HOSTED);
+                    }
+                    functions.push((Some(name), member));
+                }
+            }
+            _ => return Err(HOSTED),
+        }
+    }
+    Ok(functions)
+}
+
 fn chat_request(
     body: &Map<String, Value>,
     reasoning_key: Option<&'static str>,
@@ -385,7 +455,7 @@ fn chat_request(
                             "id": item.get("call_id").cloned().unwrap_or(Value::Null),
                             "type": "function",
                             "function": {
-                                "name": item.get("name").cloned().unwrap_or(Value::Null),
+                                "name": function_name_of(item),
                                 "arguments": item.get("arguments").cloned().unwrap_or_else(|| json!("{}")),
                             }
                         });
@@ -445,12 +515,18 @@ fn chat_request(
     }
     if let Some(tools) = body.get("tools").and_then(Value::as_array) {
         let mut converted = Vec::new();
-        for tool in tools {
-            if tool.get("type").and_then(Value::as_str) != Some("function") {
-                return Err("a hosted tool (only function tools cross to Chat Completions)");
-            }
+        let mut names = BTreeSet::new();
+        for (namespace, tool) in function_tools(tools)? {
             let mut function = Map::new();
-            for key in ["name", "description", "parameters", "strict"] {
+            if let Some(name) = tool.get("name").and_then(Value::as_str) {
+                let name = function_name(namespace, name);
+                if namespace.is_some() && names.contains(&name) {
+                    return Err("two tools whose names are one name on this provider's wire");
+                }
+                function.insert("name".into(), json!(name));
+                names.insert(name);
+            }
+            for key in ["description", "parameters", "strict"] {
                 if let Some(value) = tool.get(key) {
                     function.insert(key.into(), value.clone());
                 }
@@ -470,7 +546,7 @@ fn chat_request(
         {
             out.insert(
                 "tool_choice".into(),
-                json!({"type": "function", "function": {"name": choice.get("name").cloned().unwrap_or(Value::Null)}}),
+                json!({"type": "function", "function": {"name": function_name_of(&Value::Object(choice.clone()))}}),
             );
         }
         Some(Value::Null) | None => {}
@@ -1082,6 +1158,8 @@ pub struct ResponsesRenderer {
     item_id: String,
     final_response: Option<Value>,
     echo: Map<String, Value>,
+    /// The namespace and the name of each namespaced tool of the create, by its Chat Completions name.
+    namespaced: BTreeMap<String, (String, String)>,
 }
 
 type Rendered = Vec<(String, Value)>;
@@ -1106,6 +1184,20 @@ impl ResponsesRenderer {
     #[must_use]
     pub fn echoing(mut self, request: &Map<String, Value>) -> Self {
         self.echo = echoed(request);
+        let tools = request.get("tools").and_then(Value::as_array);
+        for (namespace, tool) in tools
+            .and_then(|tools| function_tools(tools).ok())
+            .unwrap_or_default()
+        {
+            if let Some(namespace) = namespace.filter(|n| *n != PLAIN_NAMESPACE)
+                && let Some(name) = tool.get("name").and_then(Value::as_str)
+            {
+                self.namespaced.insert(
+                    function_name(Some(namespace), name),
+                    (namespace.to_owned(), name.to_owned()),
+                );
+            }
+        }
         self
     }
 
@@ -1272,15 +1364,28 @@ impl ResponsesRenderer {
                 self.close(&mut out);
                 let id = self.next_item("fc");
                 let index = self.output.len();
-                self.emit(&mut out, "response.output_item.added", json!({"output_index": index,
-                    "item": {"id": id, "type": "function_call", "status": "in_progress", "call_id": call_id, "name": name, "arguments": ""}}));
+                let own = self.namespaced.get(name);
+                let name = own.map_or(name, |(_, name)| name);
+                let mut item = json!({"id": id, "type": "function_call", "status": "in_progress", "call_id": call_id, "name": name, "arguments": ""});
+                if let Some((namespace, _)) = own {
+                    item["namespace"] = json!(namespace);
+                }
+                let mut whole = item.clone();
+                whole["status"] = json!("completed");
+                whole["arguments"] = json!(arguments);
+                let finished = json!({"item_id": id, "output_index": index, "name": name, "arguments": arguments});
+                self.emit(
+                    &mut out,
+                    "response.output_item.added",
+                    json!({"output_index": index, "item": item}),
+                );
                 self.emit(
                     &mut out,
                     "response.function_call_arguments.delta",
                     json!({"item_id": id, "output_index": index, "delta": arguments}),
                 );
-                self.emit(&mut out, "response.function_call_arguments.done", json!({"item_id": id, "output_index": index, "name": name, "arguments": arguments}));
-                let item = json!({"id": id, "type": "function_call", "status": "completed", "call_id": call_id, "name": name, "arguments": arguments});
+                self.emit(&mut out, "response.function_call_arguments.done", finished);
+                let item = whole;
                 self.emit(
                     &mut out,
                     "response.output_item.done",
@@ -1516,6 +1621,66 @@ mod tests {
             calls,
             [("c1", "get", "{\"a\":1}"), ("c2", "put", "{\"b\":2}")]
         );
+    }
+
+    #[test]
+    fn a_namespace_s_tools_go_as_functions_and_a_call_comes_back_with_its_namespace() {
+        let long = "x".repeat(80);
+        let body = json!({"model": "m", "tools": [
+                {"type": "function", "name": "exec_command", "parameters": {"type": "object"}},
+                {"type": "namespace", "name": "functions", "description": "d", "tools": [
+                    {"type": "function", "name": "view_image", "parameters": {"type": "object"}}]},
+                {"type": "namespace", "name": "goals", "description": "d", "tools": [
+                    {"type": "function", "name": "create", "description": "c", "parameters": {"type": "object"}, "strict": false},
+                    {"type": "function", "name": long, "parameters": {"type": "object"}}]}],
+            "tool_choice": {"type": "function", "namespace": "goals", "name": "create"},
+            "input": [
+                {"role": "user", "content": "go"},
+                {"type": "function_call", "call_id": "c1", "namespace": "goals", "name": "create", "arguments": "{}"},
+                {"type": "function_call_output", "call_id": "c1", "output": "ok"}]});
+        let body = body.as_object().unwrap();
+        let request = Value::Object(base_chat_request(body).unwrap());
+        let names: Vec<&str> = request["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["function"]["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(names[..3], ["exec_command", "view_image", "goals__create"]);
+        assert!(names[3].len() <= 64 && names[3].starts_with("goals__xxx"));
+        assert_eq!(request["tool_choice"]["function"]["name"], "goals__create");
+        assert_eq!(
+            request["messages"][1]["tool_calls"][0]["function"]["name"],
+            "goals__create"
+        );
+
+        let mut renderer = ResponsesRenderer::new("m").echoing(body);
+        for (name, wanted) in [
+            (names[3], json!(["goals", long])),
+            ("goals__create", json!(["goals", "create"])),
+            ("view_image", json!([null, "view_image"])),
+            ("unknown__tool", json!([null, "unknown__tool"])),
+        ] {
+            let out = renderer.push(&Event::ToolCall {
+                call_id: "c".into(),
+                name: name.to_owned(),
+                arguments: "{}".into(),
+            });
+            let item = &out.last().unwrap().1["item"];
+            assert_eq!(json!([item["namespace"], item["name"]]), wanted);
+        }
+    }
+
+    #[test]
+    fn two_tools_with_one_name_and_a_hosted_tool_in_a_namespace_are_refused() {
+        for tools in [
+            json!([{"type": "function", "name": "a__b"},
+                {"type": "namespace", "name": "a", "tools": [{"type": "function", "name": "b"}]}]),
+            json!([{"type": "namespace", "name": "a", "tools": [{"type": "custom", "name": "b"}]}]),
+        ] {
+            let body = json!({"model": "m", "input": "hi", "tools": tools});
+            assert!(base_chat_request(body.as_object().unwrap()).is_err());
+        }
     }
 
     #[test]

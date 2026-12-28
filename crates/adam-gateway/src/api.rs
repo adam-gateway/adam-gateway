@@ -448,6 +448,9 @@ pub(crate) struct Built {
     pub(crate) request: Value,
     /// The caller's `prompt_cache_key`, when the front door read one that `request` does not carry.
     pub(crate) cache_key: Option<String>,
+    /// The request came through the Messages door. Its caller speaks Anthropic's scale of efforts, so one the model does not
+    /// list becomes the nearest it does; and the items only some upstreams read are fitted to this one.
+    pub(crate) from_messages: bool,
 }
 
 impl From<Value> for Built {
@@ -455,6 +458,7 @@ impl From<Value> for Built {
         Self {
             request,
             cache_key: None,
+            from_messages: false,
         }
     }
 }
@@ -516,6 +520,7 @@ pub(crate) async fn admit(
     let Built {
         mut request,
         cache_key,
+        from_messages,
     } = build()?;
     let object = request.as_object().ok_or(GatewayError::InvalidRequest(
         "the body is not a JSON object",
@@ -615,6 +620,9 @@ pub(crate) async fn admit(
     if entry.extras.kind != crate::catalogue::ModelKind::Text {
         return Err(GatewayError::UnsupportedWire);
     }
+    if from_messages {
+        crate::messages::fit_effort(&entry, &mut request);
+    }
     let object = request.as_object().ok_or(GatewayError::InvalidRequest(
         "the body is not a JSON object",
     ))?;
@@ -664,6 +672,13 @@ pub(crate) async fn admit(
     // gives it. Only a Responses upstream passes the member on, so no other wire gets it (the load refuses the pairing).
     if entry.has_budgets() && provider.upstream_wire() == UpstreamWire::Responses {
         apply_budget(&entry, &mut request)?;
+    }
+
+    if from_messages
+        && provider.upstream_wire() == UpstreamWire::Responses
+        && let Some(object) = request.as_object_mut()
+    {
+        crate::messages::for_responses_upstream(object);
     }
 
     // A `compaction` item left in the input is not the gateway's (the front door expanded its own): only a
