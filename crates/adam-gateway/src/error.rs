@@ -35,6 +35,9 @@ pub enum GatewayError {
     /// The call is of a shared project and its owner does not pay for it now ([`crate::project`], ADR-AG-0013).
     #[error("the project's owner does not pay for this call now")]
     ProjectStopped(crate::budget::ProjectStop),
+    /// 402: the account the person made the call for does not pay for it now ([`crate::account`]).
+    #[error("the account does not pay for the call now")]
+    AccountStopped(crate::account::AccountStop),
     /// The API key's limit of the month is reached ([`crate::key_pledge`]).
     #[error("the key's limit of the month is reached")]
     KeyLimitReached,
@@ -280,6 +283,7 @@ impl GatewayError {
                 "The account's balance is spent. Add credit to continue.".to_owned(),
             ),
             Self::ProjectStopped(stop) => stopped_parts(*stop),
+            Self::AccountStopped(stop) => account_stopped_parts(*stop),
             Self::KeyLimitReached => (
                 StatusCode::PAYMENT_REQUIRED,
                 "insufficient_quota",
@@ -609,6 +613,36 @@ fn stopped_parts(
     )
 }
 
+/// An account that does not pay for a member's call now: always a 402, so the caller waits and asks again later.
+fn account_stopped_parts(
+    stop: crate::account::AccountStop,
+) -> (
+    StatusCode,
+    &'static str,
+    &'static str,
+    Option<&'static str>,
+    String,
+) {
+    use crate::account::AccountStop;
+    let (code, message) = match stop {
+        AccountStop::MemberLimit => (
+            "account_member_limit_reached",
+            "Your budget in this account for this month is spent. Someone who manages the account can raise it.",
+        ),
+        AccountStop::Balance => (
+            "account_exhausted",
+            "The account's balance is spent. Someone who manages the account can add credit.",
+        ),
+    };
+    (
+        StatusCode::PAYMENT_REQUIRED,
+        "insufficient_quota",
+        code,
+        None,
+        message.to_owned(),
+    )
+}
+
 /// The parts of a refusal of the signed-agent path. None is a 402: who pays is unknown, not out of money.
 fn signed_parts(
     refusal: SignedRefusal,
@@ -692,6 +726,17 @@ fn signed_parts(
             "project_unavailable",
             None,
             "The project could not be checked right now. Retry shortly.".to_owned(),
+        ),
+        SignedRefusal::AccountRefused => denied(
+            "account_refused",
+            "The account does not pay for this call: the person is not a member of it, or the call is not one an account pays for.",
+        ),
+        SignedRefusal::AccountUnavailable => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "service_unavailable",
+            "account_unavailable",
+            None,
+            "The account could not be checked right now. Retry shortly.".to_owned(),
         ),
         SignedRefusal::KeyRefused => denied(
             "key_refused",

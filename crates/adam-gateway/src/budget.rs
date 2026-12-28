@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 
+use crate::account::AccountStop;
 use crate::error::GatewayError;
 use crate::identity::Caller;
 use crate::key_pledge::KeyStop;
@@ -40,6 +41,8 @@ pub enum BudgetDecision {
     Exhausted,
     /// The call is of a shared project, and its owner does not pay for it now.
     Project(ProjectStop),
+    /// The call is made for an account the person is a member of, and it does not pay for it now.
+    Account(AccountStop),
 }
 
 /// Why a project's owner does not pay for a call now ([`crate::project`]). Each is a 402: the message waits until the owner
@@ -133,16 +136,19 @@ impl BudgetGate {
             return self.admit_key(call.stop);
         }
         if self.mode == BudgetMode::Off {
-            // Nobody asked the owner's budget, so nobody may say the owner pays. The file cannot have both.
-            return match caller.project {
-                None => Ok(()),
-                Some(_) => Err(GatewayError::BudgetUnavailable),
+            // Nobody asked the owner's budget, so nobody may say the owner pays, nor an account. The file cannot have both.
+            return if caller.project.is_none() && caller.paying_account.is_none() {
+                Ok(())
+            } else {
+                Err(GatewayError::BudgetUnavailable)
             };
         }
         let decision = self.source.check(caller).await;
         let word = match decision {
             Ok(BudgetDecision::Allowed) => "allowed",
-            Ok(BudgetDecision::Exhausted | BudgetDecision::Project(_)) => "exhausted",
+            Ok(
+                BudgetDecision::Exhausted | BudgetDecision::Project(_) | BudgetDecision::Account(_),
+            ) => "exhausted",
             Err(BudgetUnavailable) => "unknown",
         };
         self.telemetry.budget_decision(self.mode.word(), word);
@@ -150,6 +156,7 @@ impl BudgetGate {
             Ok(BudgetDecision::Allowed) => Ok(()),
             Ok(BudgetDecision::Exhausted) => Err(GatewayError::BudgetExhausted),
             Ok(BudgetDecision::Project(stop)) => Err(GatewayError::ProjectStopped(stop)),
+            Ok(BudgetDecision::Account(stop)) => Err(GatewayError::AccountStopped(stop)),
             Err(BudgetUnavailable) => Err(GatewayError::BudgetUnavailable),
         }
     }

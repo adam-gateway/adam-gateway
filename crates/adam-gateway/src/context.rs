@@ -30,6 +30,7 @@ use serde_json::{Value, json};
 use crate::api::Gateway;
 use crate::catalogue::CountTokenizer;
 use crate::error::GatewayError;
+use crate::identity::usable;
 use crate::project::pledge::is_uuid;
 use crate::provider::ProviderError;
 use crate::responses::{Link, chain, param, query_pairs, reader};
@@ -63,10 +64,11 @@ async fn answer(
         return Err(GatewayError::ResponseNotFound(id.to_owned()));
     }
     let query = query_pairs(query);
-    let scope = match param(&query, "project") {
-        None => caller.scope(),
-        Some(project) if is_uuid(project) => caller.scope_in(project),
-        Some(_) => return Err(GatewayError::ResponseNotFound(id.to_owned())),
+    let scope = match (param(&query, "project"), param(&query, "account")) {
+        (None, None) => caller.scope(),
+        (Some(project), None) if is_uuid(project) => caller.scope_in(project),
+        (None, Some(account)) if usable(account) => caller.scope_for(account),
+        _ => return Err(GatewayError::ResponseNotFound(id.to_owned())),
     };
     let latest = store
         .get(&scope, id)

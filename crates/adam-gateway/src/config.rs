@@ -137,6 +137,8 @@ pub struct FileConfig {
     pub key_pledges: Option<crate::key_pledge::config::KeyPledgesSection>,
     /// Shared projects, paid by their owner (ADR-AG-0013). Off when absent.
     pub projects: Option<crate::project::config::ProjectsSection>,
+    /// Accounts that pay for the calls their members sign for them (ADR-AG-0014). Off when absent.
+    pub accounts: Option<crate::account::config::AccountsSection>,
     /// The internal API that erases an account ([`crate::account_erase`]). Off when absent.
     pub account_erase: Option<crate::account_erase::AccountEraseSection>,
 }
@@ -782,6 +784,9 @@ pub struct IdentitySection {
     pub account_header: Option<String>,
     /// The header that holds the client, if any (default `x-edge-kind`).
     pub client_header: Option<String>,
+    /// The header that holds the person, `x-edge-sub` (default none: the account is the person). With it, a request whose account
+    /// is another than its person is a member's, for an account the edge has checked they belong to: that account pays.
+    pub person_header: Option<String>,
     /// The signed-agent path (off when absent): a cloud agent's call, signed by `another-signer` and sent here directly,
     /// is checked with the edge's verifier and billed to the person whose device signed the prompt it carries.
     pub signed_agents: Option<SignedAgentsSection>,
@@ -2129,6 +2134,7 @@ impl Rules for FileConfig {
         errors.extend(self.responses.background.rules());
         errors.extend(crate::own_keys::config::rules(self));
         errors.extend(crate::project::config::rules(self));
+        errors.extend(crate::account::config::rules(self));
         errors.extend(crate::key_pledge::config::rules(self));
         errors.extend(crate::account_erase::rules(self));
         if self.listen.port == Some(0) {
@@ -2141,6 +2147,7 @@ impl Rules for FileConfig {
             ("identity.verifiedHeader", &self.identity.verified_header),
             ("identity.accountHeader", &self.identity.account_header),
             ("identity.clientHeader", &self.identity.client_header),
+            ("identity.personHeader", &self.identity.person_header),
         ] {
             if let Some(name) = header
                 && HeaderName::try_from(name.to_ascii_lowercase()).is_err()
@@ -3078,6 +3085,8 @@ pub struct Config {
     pub key_pledges: Option<crate::key_pledge::config::KeyPledgesSettings>,
     /// Shared projects (`projects`), when the file turns them on.
     pub projects: Option<crate::project::config::ProjectsSettings>,
+    /// Accounts of several members (`accounts`), when the file turns them on.
+    pub accounts: Option<crate::account::config::AccountsSettings>,
     /// The internal API that erases an account (`accountErase`), when the file turns it on.
     pub account_erase: Option<crate::account_erase::AccountEraseSettings>,
     /// The limits of the speech synthesis door (`speech.synthesis`).
@@ -3615,7 +3624,13 @@ impl Config {
                 name.map_or_else(|| default.to_owned(), |n| n.to_ascii_lowercase()),
             )
         };
-        let (Ok(verified), Ok(account), Ok(client)) = (
+        let person = file
+            .identity
+            .person_header
+            .as_ref()
+            .map(|name| HeaderName::try_from(name.to_ascii_lowercase()))
+            .transpose();
+        let (Ok(verified), Ok(account), Ok(client), Ok(person)) = (
             header(
                 file.identity.verified_header.as_ref(),
                 crate::identity::DEFAULT_VERIFIED,
@@ -3628,27 +3643,33 @@ impl Config {
                 file.identity.client_header.as_ref(),
                 crate::identity::DEFAULT_CLIENT,
             ),
+            person,
         ) else {
             return Err(vec![FileError::rule("identity", "not a valid header name")]);
         };
+        let edge = crate::identity::EdgeHeaders::new(
+            verified,
+            file.identity
+                .verified_value
+                .clone()
+                .unwrap_or_else(|| crate::identity::DEFAULT_VERIFIED_VALUE.to_owned()),
+            account,
+            Some(client),
+        );
         Ok(Self {
             listen,
             base_path,
             surfaces: file.surfaces.surfaces(),
             identity_mode: file.identity.mode,
-            edge: crate::identity::EdgeHeaders::new(
-                verified,
-                file.identity
-                    .verified_value
-                    .clone()
-                    .unwrap_or_else(|| crate::identity::DEFAULT_VERIFIED_VALUE.to_owned()),
-                account,
-                Some(client),
-            ),
+            edge: match person {
+                Some(person) => edge.with_person(person),
+                None => edge,
+            },
             signed_agents,
             own_keys,
             key_pledges,
             projects,
+            accounts: crate::account::config::resolve(file),
             account_erase,
             limits,
             responses,

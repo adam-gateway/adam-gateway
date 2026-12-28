@@ -22,7 +22,7 @@ pub const DEFAULT_CLIENT: &str = "x-edge-kind";
 /// The caller, as the edge states it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Caller {
-    /// The account the spend is booked to.
+    /// The account the spend is booked to, unless `project` or `paying_account` says who else pays: then the person who spends.
     pub account_id: String,
     /// The person the verified token names (its `sub`), only where the gateway verified the token itself: on the signed path, the
     /// `sub` of the person's prompt record. The edge path has none, whatever headers it carries: a person's own model key is looked
@@ -41,6 +41,9 @@ pub struct Caller {
     /// The API key the call was made with ([`crate::key_pledge`]): `account_id` pays, up to the key's limit. Only the signed path
     /// sets one, and never beside a project.
     pub key: Option<crate::key_pledge::KeyCall>,
+    /// The account the person makes the call for, when it is not their own ([`crate::account`]): it pays, and `account_id` stays
+    /// the person, a member of it. Never beside a project or a key.
+    pub paying_account: Option<String>,
 }
 
 /// Whose spend a call is, for the usage record and the debit: what [`Caller::billed`] answers.
@@ -50,24 +53,33 @@ pub struct Billed {
     pub account_id: String,
     /// The budget it is spent on, and who spent it: a project's, or an API key's of the account itself.
     pub project: Option<crate::usage::ProjectUse>,
+    /// The member who made the call, when an account pays that is not theirs alone ([`crate::account`]).
+    pub member_id: Option<String>,
     /// The kind of client that signed.
     pub azp: Option<String>,
-    /// The thread; never for a project.
+    /// The thread; never for a project or an account of several members.
     pub thread_id: Option<String>,
-    /// The message; never for a project.
+    /// The message; never for a project or an account of several members.
     pub message_id: Option<String>,
 }
 
 impl Caller {
     /// Under what the gateway keeps this call's state (stored responses, background runs, the routing key): the person, or the
-    /// person in one project. So a response of a project is not found from the person's own chats, nor the other way round,
-    /// and it stays theirs when the project changes owner.
+    /// person in one project or in one account. So a response of a project is not found from the person's own chats, nor the other
+    /// way round, it stays theirs when the project changes owner, and no member of an account finds another's.
     #[must_use]
     pub fn scope(&self) -> String {
-        match &self.project {
-            None => self.account_id.clone(),
-            Some(call) => self.scope_in(&call.pledge.project),
+        match (&self.project, &self.paying_account) {
+            (Some(call), _) => self.scope_in(&call.pledge.project),
+            (None, Some(account)) => self.scope_for(account),
+            (None, None) => self.account_id.clone(),
         }
+    }
+
+    /// [`Self::scope`] of this person's calls for `account`. It is always under their own id, so it never leads to what somebody
+    /// else keeps there.
+    pub(crate) fn scope_for(&self, account: &str) -> String {
+        format!("{}:{ACCOUNT_SCOPE}{account}", self.account_id)
     }
 
     /// [`Self::scope`] of this person's calls in the shared project `project`, a checked UUID. It is always under their own
@@ -78,18 +90,32 @@ impl Caller {
 
     /// The person whose own model keys this call may use: the verified person who spends their own account. In a project
     /// everything counts for its owner, so nobody's own key is used there. Nor with an API key: what a provider bills on the
-    /// person's own account counts towards no limit they signed.
+    /// person's own account counts towards no limit they signed. Nor for an account they are a member of.
     #[must_use]
     pub fn own_person(&self) -> Option<&str> {
         self.person_id.as_deref().filter(|person| {
-            self.project.is_none() && self.key.is_none() && *person == self.account_id
+            self.project.is_none()
+                && self.key.is_none()
+                && self.paying_account.is_none()
+                && *person == self.account_id
         })
     }
 
     /// Whose spend the call is. A project's owner sees what each person spent and never in which chat, and a usage record is
-    /// filed under the account that pays: so the record of a project call names neither the thread nor the message.
+    /// filed under the account that pays: so the record of a project call names neither the thread nor the message. The same
+    /// holds for an account and its members.
     #[must_use]
     pub fn billed(self) -> Billed {
+        if let (None, Some(account)) = (&self.project, self.paying_account) {
+            return Billed {
+                account_id: account,
+                project: None,
+                member_id: Some(self.account_id),
+                azp: self.azp,
+                thread_id: None,
+                message_id: None,
+            };
+        }
         match self.project {
             None => Billed {
                 project: self.key.map(|call| crate::usage::ProjectUse {
@@ -99,6 +125,7 @@ impl Caller {
                     api_key_id: Some(call.pledge.key),
                 }),
                 account_id: self.account_id,
+                member_id: None,
                 azp: self.azp,
                 thread_id: self.thread_id,
                 message_id: self.message_id,
@@ -111,6 +138,7 @@ impl Caller {
                     currency: call.pledge.currency,
                     api_key_id: None,
                 }),
+                member_id: None,
                 azp: self.azp,
                 thread_id: None,
                 message_id: None,
@@ -121,6 +149,8 @@ impl Caller {
 
 /// What stands between a person and a project's id in [`Caller::scope`].
 pub const PROJECT_SCOPE: &str = "project:";
+/// What stands between a person and an account's id in [`Caller::scope`].
+pub const ACCOUNT_SCOPE: &str = "account:";
 
 /// Why no caller could be read. Carries nothing the request held.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
@@ -165,6 +195,7 @@ pub struct EdgeHeaders {
     verified_value: String,
     account: HeaderName,
     client: Option<HeaderName>,
+    person: Option<HeaderName>,
 }
 
 impl EdgeHeaders {
@@ -182,7 +213,16 @@ impl EdgeHeaders {
             verified_value,
             account,
             client,
+            person: None,
         }
+    }
+
+    /// Read the person from `person` too. A request whose account is another than its person is then a member's, for an account
+    /// the edge has checked they belong to ([`crate::account`]). One that names no person is refused.
+    #[must_use]
+    pub fn with_person(mut self, person: HeaderName) -> Self {
+        self.person = Some(person);
+        self
     }
 
     /// The names the edge stamps by default.
@@ -208,6 +248,14 @@ impl CallerIdentity for EdgeHeaders {
         }
         let account_id = read(headers, &self.account).ok_or(IdentityError::Missing)?;
         let azp = self.client.as_ref().and_then(|name| read(headers, name));
+        let (account_id, paying_account) = match &self.person {
+            None => (account_id, None),
+            Some(name) => {
+                let person = read(headers, name).ok_or(IdentityError::Missing)?;
+                let paying = (person != account_id).then_some(account_id);
+                (person, paying)
+            }
+        };
         Ok(Caller {
             account_id,
             person_id: None,
@@ -216,6 +264,7 @@ impl CallerIdentity for EdgeHeaders {
             message_id: None,
             project: None,
             key: None,
+            paying_account,
         })
     }
 }
@@ -250,6 +299,7 @@ impl CallerIdentity for OpenForDevelopment {
             message_id: None,
             project: None,
             key: None,
+            paying_account: None,
         }))
     }
 }
@@ -375,5 +425,43 @@ mod tests {
                 .account_id,
             "acc_01"
         );
+    }
+
+    #[tokio::test]
+    async fn the_edge_may_stamp_a_person_beside_the_account_that_pays() {
+        let edge = edge().with_person(HeaderName::from_static("x-edge-sub"));
+        let stamped = |account: &str, person: &str| {
+            headers(&[
+                ("x-edge-verified", "1"),
+                ("x-account-id", account),
+                ("x-edge-sub", person),
+            ])
+        };
+        let member = edge.caller(&stamped("team", "alice")).await.unwrap();
+        assert_eq!(member.account_id, "alice");
+        assert_eq!(member.paying_account.as_deref(), Some("team"));
+        assert_eq!(member.scope(), "alice:account:team");
+        let billed = member.billed();
+        assert_eq!(
+            (billed.account_id.as_str(), billed.member_id.as_deref()),
+            ("team", Some("alice"))
+        );
+        let own = edge.caller(&stamped("alice", "alice")).await.unwrap();
+        assert_eq!(own.paying_account, None);
+        assert_eq!(own.scope(), "alice");
+        // The edge always names the person: a request that has none is nobody's.
+        assert_eq!(
+            edge.caller(&headers(&GOOD)).await,
+            Err(IdentityError::Missing)
+        );
+    }
+
+    #[test]
+    fn a_member_uses_no_model_key_of_their_own_for_an_account() {
+        let mut caller = crate::testkit::caller("alice");
+        caller.person_id = Some("alice".to_owned());
+        assert_eq!(caller.own_person(), Some("alice"));
+        caller.paying_account = Some("team".to_owned());
+        assert_eq!(caller.own_person(), None);
     }
 }

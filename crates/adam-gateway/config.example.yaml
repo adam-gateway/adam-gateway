@@ -583,6 +583,15 @@ models:
 #   internal: { port: 3013 }
 #   ledgerSubject: adam-gateway # the gateway's name on adam-treasury's auth.budget_subjects; no person may have it
 
+# Accounts of several members: the account a person's device signed the prompt for pays, while the person is a member of it (off when
+# absent; docs/accounts.md). It needs identity.signedAgents and budget.treasury with its debit. For calls that come through the edge,
+# set identity.personHeader: x-edge-sub too.
+# accounts:
+#   members:
+#     url: "http://identity.example.invalid:8080/rpc/procedure.isOrganisationMember"
+#     service: svc:gateway
+#     timeoutMs: 1000
+
 # Shared projects: the project's owner pays for what its members send, by a statement the owner's device signed (off when absent;
 # docs/projects.md). It needs identity.signedAgents, budget.treasury with its debit, and limits. The internal API listens on a port
 # of its own that the edge must never reach.

@@ -6,6 +6,8 @@
 //!   the member. It is forwarded as adam-treasury's two headers (`x-account-id`, `x-edge-sub`) and given as the `owner`
 //!   and `member` arguments, which adam-treasury requires to equal the headers. It is the id the usage event books the
 //!   spend to (`usage.rs`, `account_id`), and the owner commerce credits a top-up to.
+//!   A call made for an account the person is a member of (`Caller::paying_account`) has the account as owner and the
+//!   person as member (ADR-AG-0014).
 //! * **In which currency.** None is sent: adam-treasury chooses it from the owner's accounts by its own configuration
 //!   (adam-treasury ADR 0017; the owner's decision of 2026-12-02). An owner with no account at all is refused.
 //! * **The answer.** Allowed passes. Refused (`balance`, `debt_limit`, `member_cap`, `unknown_account`: adam-treasury's
@@ -22,6 +24,7 @@ use std::time::Duration;
 use adam_billing::{Allowed, Billing, Caller as BillingCaller, ErrorClass, Stamp};
 use async_trait::async_trait;
 
+use crate::account::AccountStop;
 use crate::budget::{BudgetDecision, BudgetSource, BudgetUnavailable};
 use crate::identity::Caller;
 
@@ -58,19 +61,27 @@ impl BudgetSource for TreasuryBudget {
         if caller.project.is_some() || caller.key.is_some() {
             return Err(BudgetUnavailable);
         }
-        let id = &caller.account_id;
+        let person = &caller.account_id;
+        let owner = caller.paying_account.as_ref().unwrap_or(person);
         let who = BillingCaller::Edge(Stamp {
-            owner: id.clone(),
-            subject: id.clone(),
+            owner: owner.clone(),
+            subject: person.clone(),
         });
-        let ask = self.billing.allowed(&who, id, None, id);
+        let ask = self.billing.allowed(&who, owner, None, person);
         match tokio::time::timeout(self.timeout, ask).await {
             Ok(Ok(Allowed::Yes)) => Ok(BudgetDecision::Allowed),
             Ok(Ok(Allowed::Refused(check))) => {
                 // A fixed word of adam-treasury's (`balance`, `debt_limit`, `member_cap`, `unknown_account`), never an
                 // amount or an id.
                 tracing::debug!(check, "adam-treasury refused the spend");
-                Ok(BudgetDecision::Exhausted)
+                if caller.paying_account.is_none() {
+                    return Ok(BudgetDecision::Exhausted);
+                }
+                Ok(BudgetDecision::Account(match check.as_str() {
+                    "member_cap" => AccountStop::MemberLimit,
+                    // Any word this build does not know is a refusal too.
+                    _ => AccountStop::Balance,
+                }))
             }
             Ok(Err(error)) if error.class() == ErrorClass::Unavailable => {
                 tracing::warn!(

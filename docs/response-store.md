@@ -26,7 +26,7 @@
 - **The billing id.** A response of a metered and debited call keeps `usage.billing_id`, the id its debit goes under ([DEBIT.md](../crates/adam-gateway/DEBIT.md)), so a read gives the value the create gave. A call that was not debited has none.
 - **Context.** `GET {openai}/responses/{id}/context` reads the chain that ends with `{id}` and answers how much of the model's
   context window it uses, by category. The same rules apply as for the other reads. With `?project={id}` it reads the
-  caller's own response in that shared project. Details: [context breakdown](context.md).
+  caller's own response in that shared project, and with `?account={id}` the one an [account](accounts.md) paid for. Details: [context breakdown](context.md).
 - **`previous_response_id`.** With a store, an id the account does not have is `404`. On a model that several providers serve, the
   create goes to the upstream that served the stored response, while the model still lists it (ADR-AG-0006). An older record, written
   before the gateway kept the provider model, does not name one: that create is routed by its other keys. A Responses provider that answered the stored

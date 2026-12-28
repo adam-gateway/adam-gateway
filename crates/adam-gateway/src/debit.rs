@@ -118,6 +118,8 @@ pub struct Call<'a> {
     pub account_id: &'a str,
     /// The project the call was made in, and who made it there. Without one the payer made the call.
     pub project: Option<&'a crate::usage::ProjectUse>,
+    /// The member who made the call for the account that pays, when it is one of several members and no project's.
+    pub member: Option<&'a str>,
     /// The catalogue's model id.
     pub model: &'a str,
     /// Input tokens, cached and written ones included.
@@ -147,6 +149,7 @@ impl UsageEvent {
             event_id: &self.event_id,
             account_id: &self.account_id,
             project: self.project.as_ref(),
+            member: self.member_id.as_deref(),
             model: &self.model,
             prompt_tokens: self.prompt_tokens,
             completion_tokens: self.completion_tokens,
@@ -187,9 +190,14 @@ pub struct BatchBudget {
 fn parties(
     account_id: &str,
     project: Option<&crate::usage::ProjectUse>,
+    member: Option<&str>,
 ) -> (String, String, Option<BatchBudget>) {
     match project {
-        None => (account_id.to_owned(), account_id.to_owned(), None),
+        None => (
+            account_id.to_owned(),
+            member.unwrap_or(account_id).to_owned(),
+            None,
+        ),
         Some(project) => (
             account_id.to_owned(),
             project.member_id.clone(),
@@ -304,7 +312,7 @@ impl Batch {
                 quantity: i64::try_from(call.input_chars).unwrap_or(i64::MAX),
             });
         }
-        let (owner, member, budget) = parties(call.account_id, call.project);
+        let (owner, member, budget) = parties(call.account_id, call.project, call.member);
         (!meters.is_empty()).then(|| Self {
             event_id: call.event_id.to_owned(),
             owner,
@@ -551,7 +559,11 @@ impl DebitQueue {
             return;
         }
         let meter = block.meter(&event.event_id);
-        let (owner, member, budget) = parties(&event.account_id, event.project.as_ref());
+        let (owner, member, budget) = parties(
+            &event.account_id,
+            event.project.as_ref(),
+            event.member_id.as_deref(),
+        );
         self.enqueue(Batch {
             event_id: meter.event_id.clone(),
             owner,
@@ -804,6 +816,7 @@ mod tests {
             thread_id: None,
             message_id: None,
             project: None,
+            member_id: None,
             event_id: "e1".into(),
             occurred_at: Utc::now(),
             operation: "responses",

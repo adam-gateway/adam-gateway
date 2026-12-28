@@ -15,11 +15,11 @@ use adam_request_verify::cose::{Key, sha256};
 use adam_request_verify::sign::{SignedBody, Signer, prompt_binding, seal};
 use adam_request_verify::testkit::{FixedClock, MemoryStore};
 use adam_request_verify::verify::{Limits, Verifier};
+use aws_lc_rs::rand::SystemRandom;
+use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair};
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use common::{Harness, Options, start};
-use ring::rand::SystemRandom;
-use ring::signature::{Ed25519KeyPair, KeyPair};
 use serde_json::{Value, json};
 
 const NOW: i64 = 1_900_000_000;
@@ -1699,6 +1699,7 @@ mod isolation {
             message_id: None,
             project: None,
             key: None,
+            paying_account: None,
         };
         let names = |models: Vec<Arc<adam_gateway::catalogue::ModelEntry>>| {
             models.iter().map(|m| m.id.clone()).collect::<Vec<_>>()

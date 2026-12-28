@@ -597,6 +597,7 @@ pub fn caller(account_id: &str) -> Caller {
         message_id: None,
         project: None,
         key: None,
+        paying_account: None,
     }
 }
 
@@ -921,6 +922,98 @@ macro_rules! project_access_conformance {
                 subject.subject.push('x');
                 for question in [project, thread, subject] {
                     assert_eq!(access.access(&question).await, Ok(None), "{question:?}");
+                }
+            }
+        }
+    };
+}
+
+/// An [`crate::account::members::AccountMembers`] in memory. It can be taken down.
+#[derive(Debug, Default)]
+pub struct FakeAccountMembers {
+    members: Mutex<Vec<(String, String)>>,
+    asked: std::sync::atomic::AtomicUsize,
+    down: std::sync::atomic::AtomicBool,
+}
+
+impl FakeAccountMembers {
+    /// Nobody is a member of anything.
+    #[must_use]
+    pub fn new() -> std::sync::Arc<Self> {
+        std::sync::Arc::new(Self::default())
+    }
+
+    /// Make `person` a member of `account`.
+    pub async fn join(&self, person: &str, account: &str) {
+        let mut members = self.members.lock().await;
+        members.push((person.to_owned(), account.to_owned()));
+    }
+
+    /// End every membership of `person`.
+    pub async fn leave(&self, person: &str) {
+        self.members.lock().await.retain(|(who, _)| who != person);
+    }
+
+    /// Make every call fail (`true`) or answer again (`false`).
+    pub fn set_down(&self, down: bool) {
+        self.down.store(down, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// How often it was asked.
+    #[must_use]
+    pub fn asked(&self) -> usize {
+        self.asked.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+#[async_trait]
+impl crate::account::members::AccountMembers for FakeAccountMembers {
+    async fn is_member(
+        &self,
+        person: &str,
+        account: &str,
+    ) -> Result<bool, crate::account::members::MembersUnavailable> {
+        self.asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if self.down.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(crate::account::members::MembersUnavailable);
+        }
+        let members = self.members.lock().await;
+        Ok(members
+            .iter()
+            .any(|(who, of)| who == person && of == account))
+    }
+}
+
+/// The conformance suite of the [`crate::account::members::AccountMembers`] port. Every adapter runs it over a store where
+/// `person` is a member of `account` and of nothing else:
+///
+/// ```ignore
+/// account_members_conformance!(my_members_conform, members = make().await, person = "p", account = "a");
+/// ```
+#[macro_export]
+macro_rules! account_members_conformance {
+    ($name:ident, members = $members:expr, person = $person:expr, account = $account:expr $(,)?) => {
+        mod $name {
+            #![allow(unused_imports)]
+            use super::*;
+            use $crate::account::members::AccountMembers as _;
+
+            #[tokio::test]
+            async fn a_member_is_one() {
+                let members = $members;
+                assert_eq!(members.is_member($person, $account).await, Ok(true));
+            }
+
+            #[tokio::test]
+            async fn anybody_else_is_none_which_is_an_answer() {
+                let members = $members;
+                for (person, account) in [
+                    ("somebody-else", $account),
+                    ($person, "another-account"),
+                    // Nobody is a member of their own account.
+                    ($person, $person),
+                ] {
+                    assert_eq!(members.is_member(person, account).await, Ok(false));
                 }
             }
         }

@@ -770,12 +770,14 @@ async fn the_batch_rebuilt_from_a_live_record_is_the_one_the_live_debit_sent() {
         api_key_id: Some("key_a1".into()),
         ..project.clone()
     };
-    for (cache_write_meter, project) in [
-        (false, None),
-        (true, None),
-        (false, Some(project.clone())),
-        (true, Some(project)),
-        (false, Some(key)),
+    // Who spent it: the payer, a member of the project or the key, or a member of the account.
+    for (cache_write_meter, project, member_id) in [
+        (false, None, None),
+        (true, None, None),
+        (false, Some(project.clone()), None),
+        (true, Some(project), None),
+        (false, Some(key), None),
+        (false, None, Some("acc-member")),
     ] {
         let logs = InMemoryLogExporter::default();
         let pipelines = Pipelines::with_exporters(
@@ -806,6 +808,7 @@ async fn the_batch_rebuilt_from_a_live_record_is_the_one_the_live_debit_sent() {
             thread_id: None,
             message_id: None,
             project: project.clone(),
+            member_id: member_id.map(str::to_owned),
             event_id: "live-1".into(),
             occurred_at,
             operation: "responses",
@@ -837,7 +840,11 @@ async fn the_batch_rebuilt_from_a_live_record_is_the_one_the_live_debit_sent() {
         sent.sort_by(|a, b| a.event_id.cmp(&b.event_id));
         assert!(!sent.is_empty());
         // The owner is charged, for the member who spent.
-        let member = project.as_ref().map_or("acc-1", |p| p.member_id.as_str());
+        let member = project
+            .as_ref()
+            .map(|p| p.member_id.as_str())
+            .or(member_id)
+            .unwrap_or("acc-1");
         assert!(sent.iter().all(|e| e.owner == "acc-1"
             && e.member == member
             && e.budget.is_some() == project.is_some()));

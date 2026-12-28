@@ -39,6 +39,10 @@ pub struct UsageEvent {
     /// The shared project the call was made in, when there is one: `account_id` is then the project's owner, who pays.
     #[serde(flatten)]
     pub project: Option<ProjectUse>,
+    /// The member who made the call for an account of several ([`crate::account`]): `account_id` is then the account, which pays.
+    /// Never beside `project`, which names its own.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub member_id: Option<String>,
     /// The gateway's own id for the call: the key a consumer makes the event once-only by.
     pub event_id: String,
     /// When the call was metered: the `occurredAt` of its debit (ADR-AG-0008). The debit takes it from here, so the usage
@@ -329,6 +333,9 @@ impl UsageSink for OtelLogSink {
                 attributes.push(("api_key_id".into(), key.into()));
             }
         }
+        if let Some(member) = event.member_id {
+            attributes.push(("member_id".into(), member.into()));
+        }
         if let Some(azp) = event.azp {
             attributes.push(("azp".into(), azp.into()));
         }
@@ -362,6 +369,7 @@ mod tests {
             thread_id: None,
             message_id: None,
             project: None,
+            member_id: None,
             event_id: "e".into(),
             occurred_at: Utc::now(),
             operation: "responses",
