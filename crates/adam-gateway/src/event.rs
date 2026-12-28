@@ -30,7 +30,8 @@ pub enum Ending {
 pub enum Event {
     /// The answer began (`response.created`, `response.in_progress`).
     Created {
-        /// The provider's id, cut to 256 characters.
+        /// The answer's id as the caller sees it: the provider's, cut to 256 characters, or the gateway's own for a translated
+        /// answer.
         id: Option<String>,
         /// Unix seconds, when the provider said.
         created: Option<u64>,

@@ -14,7 +14,7 @@
   `id` gets `msg_…`), `instructions`, the model id, the provider id and the provider's model name. The write runs after the answer ends, from its own task. A
   store that fails is a warning and a metric, never a failed call. No provider key and no request header is stored.
 - **Ids.** A Responses upstream's answer keeps its own id. A translated answer (Chat Completions, Anthropic, Gemini) gets
-  `resp_` and a simple UUID from the gateway, never the provider's id. It also repeats the create's settings (`instructions`,
+  `resp_` and a simple UUID from the gateway, never the provider's id. The header of a compact stream carries the same id. It also repeats the create's settings (`instructions`,
   `tools`, `tool_choice`, `temperature`, `metadata` and the rest) with OpenAI's defaults for those the create left out, and `null`
   where only the provider knows the value.
 - **Reads.** `GET {openai}/responses/{id}` (`include[]` is accepted and ignored; `stream=true` follows a [background response](background.md); on any other it is `400` `stream_not_supported`).
