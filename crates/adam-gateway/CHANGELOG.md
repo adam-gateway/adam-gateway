@@ -1,5 +1,13 @@
 # Changelog
 
+## [6.19.0](https://github.com/vaam-apps/adam-gateway/compare/adam-gateway-v6.18.3...adam-gateway-v6.19.0) (2026-12-28)
+
+
+### Features
+
+* a create says "same tools", and may be gzip (ADR-AG-0015) ([#181](https://github.com/vaam-apps/adam-gateway/issues/181)) ([82c18a2](https://github.com/vaam-apps/adam-gateway/commit/82c18a2d84fb71f43b6a8f6a447f0589c4146c5e))
+* an account pays for the calls its members sign for it (ADR-AG-0014) ([#179](https://github.com/vaam-apps/adam-gateway/issues/179)) ([6d3a522](https://github.com/vaam-apps/adam-gateway/commit/6d3a5227296040b23d07156951b926cccafb9639))
+
 ## [6.18.3](https://github.com/vaam-apps/adam-gateway/compare/adam-gateway-v6.18.2...adam-gateway-v6.18.3) (2026-12-28)
 
 
