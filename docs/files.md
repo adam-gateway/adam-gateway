@@ -47,6 +47,12 @@ the store again. A deleted thread's files stop answering within that time.
 that says so; text over 256 KiB is refused, never cut. The response store keeps the ids. `GET /models` lists `file` for a model
 whose every route has `native` or `extract`. An input token count counts the text it would send.
 
+### A tool's result
+
+A `function_call_output` whose `output` is a list of parts is treated like a message: a file becomes what the table says. On the
+Chat Completions wires a `tool` message holds text only, so its images go in one `user` message after the batch of results, and
+the result says so: `[1 image, in the next user message]`.
+
 ### Images
 
 The type of an image is read from its bytes: PNG, JPEG, GIF or WebP. An image in a format the provider does not take is converted
