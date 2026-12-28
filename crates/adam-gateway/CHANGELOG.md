@@ -1,5 +1,12 @@
 # Changelog
 
+## [6.18.0](https://github.com/vaam-apps/adam-gateway/compare/adam-gateway-v6.17.1...adam-gateway-v6.18.0) (2026-12-27)
+
+
+### Features
+
+* an internal call that erases an account (ADR-AG-0001) ([#171](https://github.com/vaam-apps/adam-gateway/issues/171)) ([b3e997b](https://github.com/vaam-apps/adam-gateway/commit/b3e997ba8755810d6ac1158cfd00eb386cdfc069))
+
 ## [6.17.1](https://github.com/vaam-apps/adam-gateway/compare/adam-gateway-v6.17.0...adam-gateway-v6.17.1) (2026-12-27)
 
 
