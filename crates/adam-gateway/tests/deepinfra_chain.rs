@@ -177,6 +177,36 @@ async fn a_chained_second_turn_sends_the_first_turn_s_reasoning_back_to_deepinfr
 }
 
 #[tokio::test]
+async fn a_messages_caller_that_returns_its_blocks_sends_the_reasoning_back_to_deepinfra() {
+    let (harness, seen) = gateway().await;
+    let tools = json!([{"name": "ask_user", "input_schema": {"type": "object"}}]);
+    let mut history = vec![json!({"role": "user", "content": "Hi"})];
+    for display in ["omitted", "summarized"] {
+        let answer: Value = harness
+            .post(
+                "/anthropic/v1/messages",
+                &json!({"model": "m-deepseek", "max_tokens": 64, "tools": tools, "messages": history,
+                    "thinking": {"type": "adaptive", "display": display},
+                    "context_management": {"edits": [{"type": "clear_thinking_20251015", "keep": "all"}]}}),
+            )
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(answer["stop_reason"], "end_turn", "{display}: {answer}");
+        history.push(json!({"role": "assistant", "content": answer["content"]}));
+        history.push(json!({"role": "user", "content": "Again"}));
+    }
+    let seen = seen.lock().await;
+    assert_eq!(
+        seen.last().unwrap()["messages"][1],
+        json!({"role": "assistant", "content": "Hi!", "reasoning_content": "the user greets me"})
+    );
+}
+
+#[tokio::test]
 async fn the_fake_refuses_a_history_with_no_reasoning_and_the_caller_hears_why() {
     // The shape of the bug: a history with an assistant turn and no reasoning, with tools.
     let (harness, _) = gateway().await;
