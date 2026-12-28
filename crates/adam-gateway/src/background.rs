@@ -350,6 +350,7 @@ pub(crate) async fn start(
         provider_model: Some(keep.provider_model.clone()),
         background: true,
         previous: keep.previous.clone(),
+        tools: keep.tools_beside(&base),
     };
     let unavailable = |keep: &Keep| {
         keep.telemetry.response_store_failure("put");
@@ -501,6 +502,7 @@ impl Task {
                 return false;
             }
         }
+        let tools = keep.tools_beside(&object);
         let record = StoredResponse {
             response: object,
             instructions: keep.instructions.clone(),
@@ -509,6 +511,7 @@ impl Task {
             provider_model: Some(keep.provider_model.clone()),
             background: true,
             previous: keep.previous.clone(),
+            tools,
         };
         if keep
             .store

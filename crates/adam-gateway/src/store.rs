@@ -85,9 +85,22 @@ pub struct StoredResponse {
     /// through it, since each response keeps only its own input items. Absent for a response that continues none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub previous: Option<String>,
+    /// The create's `tools`, when the response does not repeat them as they were sent: a provider may leave them out or
+    /// write them its own way.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tools: Option<Vec<Value>>,
 }
 
 impl StoredResponse {
+    /// The tools of the create, for a create that takes them again (ADR-AG-0015). `None` when it had none.
+    #[must_use]
+    pub fn tools(&self) -> Option<&Vec<Value>> {
+        self.tools
+            .as_ref()
+            .or_else(|| self.response.get("tools").and_then(Value::as_array))
+            .filter(|tools| !tools.is_empty())
+    }
+
     /// The response's id, when the object has one.
     #[must_use]
     pub fn id(&self) -> Option<&str> {

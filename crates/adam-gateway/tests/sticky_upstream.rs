@@ -271,6 +271,7 @@ async fn keep(store: &MemoryResponseStore, id: &str, provider_model: Option<&str
         provider_model: provider_model.map(str::to_owned),
         background: false,
         previous: None,
+        tools: None,
     };
     let items = vec![json!({"id": "msg_1", "type": "message", "role": "user",
         "content": [{"type": "input_text", "text": "hello"}]})];

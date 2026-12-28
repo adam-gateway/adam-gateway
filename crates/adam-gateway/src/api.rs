@@ -328,14 +328,8 @@ async fn call(
 ) -> Response {
     let mut obs = gateway.telemetry.begin(&headers, Wire::Responses);
     let signed = signed.map(|Extension(call)| call);
-    match proxy(&gateway, &headers, signed, body, &mut obs).await {
-        Ok(mut response) => {
-            // The answer's form depends on `Accept`, so a cache must key on it.
-            response
-                .headers_mut()
-                .append(header::VARY, HeaderValue::from_static("Accept"));
-            response
-        }
+    let mut response = match proxy(&gateway, &headers, signed, body, &mut obs).await {
+        Ok(response) => response,
         Err(error) => {
             // A refusal before or without an answer: the spans end here, with the status the caller sees.
             std::mem::take(&mut obs).finish(&Outcome {
@@ -343,13 +337,25 @@ async fn call(
                 error_type: Some(error.code().to_owned()),
                 meta: ResponseMeta::default(),
             });
-            let mut response = error.into_response();
-            response
-                .headers_mut()
-                .append(header::VARY, HeaderValue::from_static("Accept"));
-            response
+            error.into_response()
         }
+    };
+    let answered = response.headers_mut();
+    // The answer's form depends on `Accept`, so a cache must key on it.
+    answered.append(header::VARY, HeaderValue::from_static("Accept"));
+    // What makes the caller's next create smaller, told on every answer: a caller that does not read it here sends the
+    // whole create, which every version of the gateway takes (ADR-AG-0015).
+    answered.insert(
+        header::ACCEPT_ENCODING,
+        HeaderValue::from_static(crate::request_body::ENCODING),
+    );
+    if gateway.responses.is_some() {
+        answered.insert(
+            HeaderName::from_static("another-tools"),
+            HeaderValue::from_static(crate::responses::PREVIOUS_TOOLS),
+        );
     }
+    response
 }
 
 /// Whether `Accept` lists a media range that matches one of `names` (compared whole, ignoring case) and is
@@ -527,6 +533,12 @@ pub(crate) async fn admit(
         .and_then(|_| object.get("previous_response_id"))
         .and_then(Value::as_str)
         .map(str::to_owned);
+    // Refused here, never passed on: a translated upstream would answer without any tool.
+    if previous_id.is_none() && crate::responses::asks_for_previous_tools(object) {
+        return Err(GatewayError::InvalidRequest(
+            "`tools` is `previous`, which needs a stored response to continue",
+        ));
+    }
     // The stored response the create continues, when it was read to route the call.
     let mut previous = None;
     // The rate limit and the calls in flight come before any work of the directory or the vault, and for every name that
@@ -689,6 +701,13 @@ pub(crate) async fn admit(
                     .await?
                 }
             };
+            if crate::responses::asks_for_previous_tools(object) {
+                let tools = previous
+                    .tools()
+                    .cloned()
+                    .ok_or(GatewayError::PreviousToolsNotFound)?;
+                object.insert("tools".to_owned(), Value::Array(tools));
+            }
             crate::responses::continue_from(
                 store.as_ref(),
                 &gateway.telemetry,
@@ -720,6 +739,11 @@ pub(crate) async fn admit(
                 provider: entry.provider.clone(),
                 provider_model: entry.provider_model.clone(),
                 previous: previous_id,
+                tools: object
+                    .get("tools")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default(),
             });
         }
     }
@@ -1117,7 +1141,8 @@ async fn proxy(
     // A background create (ADR-AG-0001, decision 7) takes its place on this replica before anything else is asked.
     let mut permit = None;
     let admitted = admit(gateway, headers, signed, Stateful::Yes, || {
-        let request = parse_expanded(&body)?;
+        // Unpacked here, once the caller is known.
+        let request = parse_expanded(&crate::request_body::unpacked(headers, &body)?)?;
         // Decided on the request that is parsed here and sent on, never on a second reading of the bytes.
         if crate::background::asks_for(&request)? {
             permit = Some(crate::background::admit(gateway, &request)?);

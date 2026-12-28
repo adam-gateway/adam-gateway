@@ -46,6 +46,7 @@ impl World {
             provider_model: None,
             background: false,
             previous: None,
+            tools: None,
         };
         let now = Utc::now();
         for account in ["acc_a", "acc_a:b"] {

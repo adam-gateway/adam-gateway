@@ -35,6 +35,14 @@
   (each stored response records the id it continued), then the new input, in `input`, with the id removed. A chain with a missing
   link (expired or deleted), or longer than 4096 responses, is `404` `response_not_found` like an unknown id: the caller sends the
   whole conversation again. The earlier `instructions` are not carried over, and reasoning items are dropped. `conversation` is still refused on a translated upstream. Without a store, nothing changes.
+- **`"tools": "previous"`.** A create that continues a stored response may send this word instead of the list (ADR-AG-0015): the
+  gateway puts the tools of that response in its place, on every upstream. A stored response without tools is `404`
+  `previous_tools_not_found`, and the word without `previous_response_id` is `400`. A create that leaves `tools` out has none, as
+  before. Every answer of a create carries `Another-Tools: previous` while the store is on. Send the word only after such an answer:
+  a gateway before this rule can lose the tools without an error.
+- **A gzip body.** `POST {openai}/responses` reads `Content-Encoding: gzip`, and says so with `Accept-Encoding: gzip` on every
+  answer. Unpacked, a body may be 32 MiB, and past 1 MiB at most 100 times its packed size; more is `413` `request_too_large`.
+  A damaged body is `400`. A signed call takes no encoding (ADR-AG-0011).
 - **Purge an account.** `adam-gateway --config FILE purge-account ACCOUNT_ID` deletes every key under the account's prefix (`SCAN`,
   every primary on a cluster) and prints how many went. It needs a Redis store.
   A service that deletes accounts asks for the same with `DELETE /internal/accounts/{account}`, which `accountErase` turns on: a

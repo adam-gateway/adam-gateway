@@ -349,6 +349,7 @@ mod tests {
                 provider_model: None,
                 background: false,
                 previous: None,
+                tools: None,
             },
             inputs.as_array().cloned().unwrap_or_default(),
         )

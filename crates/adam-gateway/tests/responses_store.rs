@@ -746,6 +746,7 @@ async fn previous_response_id_passes_through_to_the_provider_that_holds_it_and_i
         provider_model: None,
         background: false,
         previous: None,
+        tools: None,
     };
     store
         .put(
@@ -1033,6 +1034,7 @@ async fn limits_and_the_budget_do_not_apply_to_a_read() {
         provider_model: None,
         background: false,
         previous: None,
+        tools: None,
     };
     store.put("acc_a", "resp_b", &record, &[]).await.unwrap();
     let harness = start(Options {
@@ -1112,6 +1114,7 @@ async fn the_memory_store_purges_only_one_accounts_keys() {
         provider_model: None,
         background: false,
         previous: None,
+        tools: None,
     };
     for account in ["acc_a", "acc_a:b", "acc_c"] {
         store.put(account, "resp_1", &record, &[]).await.unwrap();
@@ -1146,6 +1149,7 @@ async fn a_stored_response_ends_with_the_retention() {
         provider_model: None,
         background: false,
         previous: None,
+        tools: None,
     };
     store.put("acc_a", "resp_1", &record, &[]).await.unwrap();
     assert!(store.get("acc_a", "resp_1").await.unwrap().is_some());
@@ -1189,6 +1193,7 @@ async fn previous_response_id_is_emulated_on_an_anthropic_and_a_gemini_upstream(
             provider_model: None,
             background: false,
             previous: None,
+            tools: None,
         };
         store
             .put(
@@ -1318,4 +1323,220 @@ async fn a_chain_of_three_turns_carries_the_whole_history_on_an_anthropic_upstre
             .to_string()
             .contains("previous_response_id")
     );
+}
+
+// ---- a smaller create: the tools of the stored response, and a gzip body ----
+
+fn tools() -> Value {
+    json!([{"type": "function", "name": "read", "description": "reads", "parameters": {"type": "object"}}])
+}
+
+/// `"tools": "previous"` takes the tools of the response the create continues, on every kind of upstream, and again on the
+/// create after it.
+#[tokio::test]
+async fn tools_previous_sends_the_tools_of_the_stored_response_for_the_whole_chain() {
+    for (harness, _) in [
+        chat_upstream().await,
+        responses_upstream().await,
+        gateway(Options {
+            keeps_responses: false,
+            ..Options::default()
+        })
+        .await,
+    ] {
+        let first: Value = create(
+            &harness,
+            "acc_a",
+            &json!({"model": "m-json", "input": "hi", "tools": tools(), "metadata": {"stub_id": "resp_t1"}}),
+        )
+        .await
+        .json()
+        .await
+        .unwrap();
+        let mut id = first["id"].as_str().unwrap().to_owned();
+        let sent = harness.stub.seen.lock().await.last().unwrap().body["tools"].clone();
+        assert_eq!(sent.as_array().unwrap().len(), 1);
+        for stub_id in ["resp_t2", "resp_t3"] {
+            stored(&harness, "acc_a", &id).await;
+            let next = create(
+                &harness,
+                "acc_a",
+                &json!({"model": "m-json", "input": "next", "previous_response_id": id, "tools": "previous",
+                    "metadata": {"stub_id": stub_id}}),
+            )
+            .await;
+            assert_eq!(next.status(), 200);
+            assert_eq!(
+                harness.stub.seen.lock().await.last().unwrap().body["tools"],
+                sent
+            );
+            id = next.json::<Value>().await.unwrap()["id"]
+                .as_str()
+                .unwrap()
+                .to_owned();
+        }
+    }
+}
+
+/// Without tools to take, the create is refused before any provider, never sent on without its tools.
+#[tokio::test]
+async fn tools_previous_without_tools_to_take_is_refused_and_reaches_no_provider() {
+    let (harness, _) = chat_upstream().await;
+    let first: Value = create(
+        &harness,
+        "acc_a",
+        &json!({"model": "m-json", "input": "hi"}),
+    )
+    .await
+    .json()
+    .await
+    .unwrap();
+    let id = first["id"].as_str().unwrap().to_owned();
+    stored(&harness, "acc_a", &id).await;
+    let calls = harness.stub.seen.lock().await.len();
+    let none = create(
+        &harness,
+        "acc_a",
+        &json!({"model": "m-json", "input": "x", "previous_response_id": id, "tools": "previous"}),
+    )
+    .await;
+    assert_eq!(none.status(), 404);
+    assert_eq!(
+        error_of(&none.json().await.unwrap()),
+        ("previous_tools_not_found", "invalid_request_error")
+    );
+    let no_id = create(
+        &harness,
+        "acc_a",
+        &json!({"model": "m-json", "input": "x", "tools": "previous"}),
+    )
+    .await;
+    assert_eq!(no_id.status(), 400);
+    assert_eq!(
+        error_of(&no_id.json().await.unwrap()),
+        ("invalid_request", "invalid_request_error")
+    );
+    assert_eq!(harness.stub.seen.lock().await.len(), calls);
+}
+
+/// A create that leaves `tools` out has none: OpenAI's rule, unchanged.
+#[tokio::test]
+async fn a_continued_create_without_tools_still_has_none() {
+    let (harness, _) = chat_upstream().await;
+    let first: Value = create(
+        &harness,
+        "acc_a",
+        &json!({"model": "m-json", "input": "hi", "tools": tools()}),
+    )
+    .await
+    .json()
+    .await
+    .unwrap();
+    let id = first["id"].as_str().unwrap().to_owned();
+    stored(&harness, "acc_a", &id).await;
+    let next = create(
+        &harness,
+        "acc_a",
+        &json!({"model": "m-json", "input": "next", "previous_response_id": id}),
+    )
+    .await;
+    assert_eq!(next.status(), 200);
+    let seen = harness.stub.seen.lock().await;
+    assert!(seen.last().unwrap().body.get("tools").is_none());
+}
+
+fn gzip(bytes: &[u8]) -> Vec<u8> {
+    use std::io::Write as _;
+    let mut out = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    out.write_all(bytes).unwrap();
+    out.finish().unwrap()
+}
+
+async fn create_gzip(harness: &Harness, body: Vec<u8>) -> reqwest::Response {
+    call(harness, reqwest::Method::POST, RESPONSES, "acc_a")
+        .header("content-type", "application/json")
+        .header("content-encoding", "gzip")
+        .body(body)
+        .send()
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn a_gzip_body_is_read_as_the_same_body_unpacked() {
+    let (harness, _) = responses_upstream().await;
+    let body = json!({"model": "m-json", "input": "hi"});
+    assert_eq!(
+        create(&harness, "acc_a", &body).await.status(),
+        200,
+        "the plain body"
+    );
+    let answer = create_gzip(&harness, gzip(body.to_string().as_bytes())).await;
+    assert_eq!(answer.status(), 200);
+    let seen = harness.stub.seen.lock().await;
+    assert_eq!(seen[0].body, seen[1].body);
+}
+
+#[tokio::test]
+async fn a_gzip_body_that_is_damaged_or_unpacks_too_far_is_refused_and_reaches_no_provider() {
+    let (harness, _) = responses_upstream().await;
+    let whole = gzip(
+        json!({"model": "m-json", "input": "hi"})
+            .to_string()
+            .as_bytes(),
+    );
+    let cut = whole[..whole.len() - 9].to_vec();
+    let mut trailing = whole.clone();
+    trailing.extend_from_slice(b"more");
+    for damaged in [b"{\"model\": \"m-json\"}".to_vec(), cut, trailing] {
+        let refused = create_gzip(&harness, damaged).await;
+        assert_eq!(refused.status(), 400);
+        assert_eq!(
+            error_of(&refused.json().await.unwrap()),
+            ("invalid_request", "invalid_request_error")
+        );
+    }
+    // Zeroes pack about a thousand to one, far from what any text does.
+    let bomb = json!({"model": "m-json", "input": "0".repeat(4 << 20)}).to_string();
+    // Past the limit of any body, whatever the ratio: noise in front, so the ratio alone does not refuse it.
+    let mut noise = String::from("{\"model\": \"m-json\", \"input\": \"");
+    let mut x = 1_u64;
+    while noise.len() < adam_gateway::api::MAX_BODY {
+        x = x.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+        noise.push_str(&format!("{:016x}", x));
+    }
+    noise.push_str("\"}");
+    for large in [bomb, noise] {
+        let packed = gzip(large.as_bytes());
+        assert!(packed.len() < adam_gateway::api::MAX_BODY);
+        let refused = create_gzip(&harness, packed).await;
+        assert_eq!(refused.status(), 413);
+        assert_eq!(
+            error_of(&refused.json().await.unwrap()),
+            ("request_too_large", "invalid_request_error")
+        );
+    }
+    assert!(harness.stub.seen.lock().await.is_empty());
+}
+
+/// Every answer of the create says what a smaller create may use; without a store there are no tools to take.
+#[tokio::test]
+async fn an_answer_says_what_the_next_create_may_leave_out() {
+    let (with_store, _) = responses_upstream().await;
+    let without = start(Options {
+        models: Some(models()),
+        ..Options::default()
+    })
+    .await;
+    for (harness, tools) in [(&with_store, Some("previous")), (&without, None)] {
+        for body in [
+            json!({"model": "m-json", "input": "hi"}),
+            json!({"model": "no-such-model", "input": "hi"}),
+        ] {
+            let answer = create(harness, "acc_a", &body).await;
+            let header = |name: &str| answer.headers().get(name).map(|v| v.to_str().unwrap());
+            assert_eq!(header("accept-encoding"), Some("gzip"));
+            assert_eq!(header("another-tools"), tools);
+        }
+    }
 }
