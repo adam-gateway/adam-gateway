@@ -398,6 +398,10 @@ async fn run(config: Config, telemetry: Telemetry) -> Result<()> {
                 Some(projects) => signed.with_projects(project_access(projects)?),
                 None => signed,
             };
+            let signed = match &config.accounts {
+                Some(accounts) => signed.with_accounts(account_members(accounts)?),
+                None => signed,
+            };
             Some(match &key_ledger(&config, &signed).await? {
                 Some(ledger) => (
                     Arc::new(signed.with_keys(Arc::new(ledger.clone()))),
@@ -626,6 +630,21 @@ fn project_access(
             settings.access_timeout,
         )
         .context("building the client of the projects' access")?,
+    ))
+}
+
+/// Who is a member of an account (`accounts.members`): the identity provider.
+fn account_members(
+    settings: &adam_gateway::account::config::AccountsSettings,
+) -> Result<Arc<dyn adam_gateway::account::members::AccountMembers>> {
+    tracing::info!("accounts is on: a call signed for an account is paid by that account");
+    Ok(Arc::new(
+        adam_gateway::account::members::HttpAccountMembers::new(
+            &settings.members_url,
+            &settings.service,
+            settings.timeout,
+        )
+        .context("building the client of the accounts' members")?,
     ))
 }
 

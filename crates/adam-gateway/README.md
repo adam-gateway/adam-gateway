@@ -40,6 +40,7 @@ The gateway serves no Gemini-compatible surface. It speaks that wire only to pro
 | A cloud agent's signed call, checked here and billed to its run's account ([signed agents](#signed-agents), off by default) | |
 | A call made with an API key, billed to its person by the statement their device signed, up to its monthly limit ([key pledges](../../docs/key-pledges.md), off by default) | WebSockets with a key |
 | A call in a shared project, billed to the project's owner by the owner's signed statement, up to the limits it names ([projects](../../docs/projects.md), off by default) | WebSockets in a project |
+| A call signed for an account the person is a member of, billed to that account ([accounts](../../docs/accounts.md), off by default) | WebSockets for an account |
 | Usage facts (tokens, model, provider, account, timings) as an OpenTelemetry log record, from a JSON body and from the final stream event | The collector's price table, so a record has no cost yet |
 | `llm_streams_active`, `llm_flush_delay_seconds`, `llm_flush_late_total`, the GenAI metrics and spans; `/healthz`, `/readyz` | The load test of the study; key reload |
 | Stored responses ([stored responses](#stored-responses), off when `responses.store` is absent): retrieve, delete, input items, the context breakdown and `previous_response_id` on any upstream | Conversations (`conversation`) |
@@ -244,6 +245,7 @@ Each is a trait with a first adapter and a fake in `testkit`.
 | `KeyGate` | `key_pledge::gate` | `KeyLedger`: whether a key's signed statement holds, over the ledger, the signature check and the denials ([key pledges](../../docs/key-pledges.md)) |
 | `Revocations` | `key_pledge::revocations` | `RedisRevocations`: the denials in the edge's Redis. `MemoryRevocations` and `key_revocations_conformance` in `testkit` |
 | `ProjectAccess` | `project::access` | `HttpProjectAccess`: the orchestrator says who is of a shared project and who owns it, on every call. `FakeProjectAccess` and the `project_access_conformance!` macro in `testkit` ([projects](../../docs/projects.md)) |
+| `AccountMembers` | `account::members` | `HttpAccountMembers`: the identity provider says who is a member of an account, on every call. `FakeAccountMembers` and the `account_members_conformance!` macro in `testkit` ([accounts](../../docs/accounts.md)) |
 | `PledgeVerifier` | `project::pledge` | `SignedAgents`: who signed a project owner's statement |
 | `CallerIdentity` | `identity` | `EdgeHeaders`, `OpenForDevelopment` |
 | `ResponseStore` | `store` | `RedisResponseStore` (the limits' Redis client) and `MemoryResponseStore`; `FailingResponseStore` in `testkit` |

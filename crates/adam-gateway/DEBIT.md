@@ -18,6 +18,7 @@ After each metered answer, whole or streamed, on both surfaces, the gateway puts
 - **What is not debited.** Only what the usage log meters. A provider error and a stream the provider cut are not (ADR-0058 decision 6); a stream the caller left is, because the provider billed it.
 - **Calls in flight.** A debit lands after its call, so the balance check cannot see the cost of the calls a person still has running. `budget.maxInFlight` (ADR-AG-0004) caps those calls per person, and a call holds its slot until its debit is on the queue. The cap bounds what a person can spend before their debits land to the cost of that many calls. See the README, "The balance check".
 - **A shared project.** A call in a project is debited from the project's owner, with the person who made it as `member` and the project as the budget, so both limits of the project count it ([projects](../../docs/projects.md)).
+- **An account of several members.** A call signed for one is debited from the account, with the person who made it as `member` and no budget, so the member's cap and the account's balance count it ([accounts](../../docs/accounts.md)).
 
 ## The outbox
 

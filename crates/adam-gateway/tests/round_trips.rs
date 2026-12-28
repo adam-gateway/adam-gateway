@@ -25,8 +25,8 @@ use adam_request_verify::ports::{
 use adam_request_verify::sign::{Signer, seal};
 use adam_request_verify::verify::{Limits, Plan, Policy, ReqView, Verifier};
 use async_trait::async_trait;
-use ring::rand::SystemRandom;
-use ring::signature::{Ed25519KeyPair, KeyPair};
+use aws_lc_rs::rand::SystemRandom;
+use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair};
 
 const AUD: &str = "https://api.edge.test.invalid";
 const N: usize = 3000;
@@ -169,6 +169,7 @@ async fn round_trips_and_time_of_one_decision() {
                 stream_header: None,
                 content_type: None,
                 has_body: false,
+                contract: None,
                 content_length: None,
             };
             let t = Instant::now();

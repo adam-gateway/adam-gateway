@@ -128,6 +128,7 @@ async fn a_call_that_costs_nothing_has_no_debit_batch_and_no_reconciled_debit() 
     use adam_gateway::debit::{Batch, Call};
     let call = |billing| Call {
         project: None,
+        member: None,
         event_id: "e",
         account_id: "a",
         model: "m",

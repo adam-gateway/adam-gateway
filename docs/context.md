@@ -37,6 +37,8 @@ scaled so that it sums to the total.
   their own chats. Name the project to read it: `GET /openai/v1/responses/{id}/context?project={project id}`. The gateway looks
   among the caller's own responses in that project. Without `project` such an id is `404` `response_not_found`, and so is the id of
   another person's response in the project, or a `project` that is not a lowercase UUID.
+- **Paid by an account.** What a call that an account paid for answered is kept for that person in that account. Name the account to
+  read it: `?account={account id}` ([accounts](accounts.md)). A call names a project or an account, never both.
 - **Store.** Without `responses.store` the call answers `501` `response_store_disabled`, as the other stored-response reads do.
   A store that does not answer is `503` `response_store_unavailable`.
 - **Cost.** The call is not metered. The rate limits and the balance check do not apply. The gateway calls no provider.

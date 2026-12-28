@@ -84,7 +84,7 @@ xxhash-rust.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
-# tests/signed_agents.rs uses ring (a normal dependency above) for the identity provider's seal key. tests/anthropic_vertex.rs
+# tests/signed_agents.rs uses aws-lc-rs for the identity provider's seal key. tests/anthropic_vertex.rs
 # and provider_vertex.rs make up a service account's RSA key with aws-lc-rs.
 aws-lc-rs.workspace = true
 opentelemetry_sdk = { workspace = true, features = ["rt-tokio", "testing"] }

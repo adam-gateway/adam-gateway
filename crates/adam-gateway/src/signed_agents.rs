@@ -36,6 +36,9 @@
 //! **A call made with an API key** has the key's signed statement in `Prompt-User-Signature`. Of the steps above only 1 and 4 are
 //! for it, and the binding must parse; then [`crate::key_pledge`] decides on the statement.
 //!
+//! **A prompt signed for an account** has the account's id as the sixth item of its binding: the person must be a member of it,
+//! and it pays ([`crate::account`]). It is never read as a prompt of the person's own.
+//!
 //! The caller is then the person: `account_id` is the prompt record's `sub`, and `azp` is the workload record's `device`
 //! (`chat` for the agent; `<namespace>/<serviceaccount>` for the orchestrator's leaf). The thread and the message the binding names go to the log and the usage event. The identity
 //! headers a request carries (`x-edge-*`, `x-account-id`), the run id and both prompt headers are removed before the call
@@ -67,6 +70,8 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use bytes::Bytes;
 use http_body_util::BodyExt as _;
 
+use crate::account::members::AccountMembers;
+use crate::account::{self, AccountRefusal};
 use crate::identity::Caller;
 use crate::key_pledge::gate::{KeyGate, KeyPledgeVerifier};
 use crate::key_pledge::pledge::{KeyPledge, USE_KEY_PLEDGE};
@@ -79,6 +84,8 @@ use crate::project::{self, PROJECT_PLEDGE, ProjectCall, ProjectRefusal};
 pub const PROMPT_SIGNATURE: &str = "prompt-user-signature";
 /// What `p` stands for: the CBOR array whose SHA-256 the envelope signs, base64url.
 pub const PROMPT_BINDING: &str = "prompt-binding";
+/// The header the short form of a signed body signs: what the caller knows of the interface's version.
+const CONTRACT: &str = "cratestack-contract";
 /// The run id the agent sends for correlation. It names nobody, and it is removed before the call goes on.
 pub const RUN_ID: &str = "x-run-id";
 /// The kinds of workload key that may sign a call here: the chat agent's (`agent`) and the orchestrator's workload leaf
@@ -136,6 +143,10 @@ pub enum SignedRefusal {
     KeyRefused,
     /// Whether a key's statement holds could not be read.
     KeyUnavailable,
+    /// The prompt was signed for an account that does not pay for the call ([`crate::account`]), or accounts are off.
+    AccountRefused,
+    /// The identity provider did not say who is a member of the account.
+    AccountUnavailable,
 }
 
 /// The outcome of the signed path, for the handler: the caller, or why there is none. The handler reads it in place of
@@ -154,6 +165,7 @@ pub struct SignedAgents {
     any_agent_workloads: Vec<String>,
     projects: Option<Arc<dyn ProjectAccess>>,
     keys: Option<Arc<dyn KeyGate>>,
+    members: Option<Arc<dyn AccountMembers>>,
 }
 
 /// What [`SignedAgents::new`] needs beside its verifier.
@@ -197,6 +209,7 @@ impl SignedAgents {
             any_agent_workloads: settings.any_agent_workloads,
             projects: None,
             keys: None,
+            members: None,
         }
     }
 
@@ -249,6 +262,47 @@ impl SignedAgents {
     pub fn with_projects(mut self, access: Arc<dyn ProjectAccess>) -> Self {
         self.projects = Some(access);
         self
+    }
+
+    /// Take the calls signed for an account, asking `members` who is of one. Without it such a call is refused.
+    #[must_use]
+    pub fn with_accounts(mut self, members: Arc<dyn AccountMembers>) -> Self {
+        self.members = Some(members);
+        self
+    }
+
+    /// The account the prompt was signed for, once the person who signed it is known to be a member. `key` says that the call
+    /// carries an API key's statement: nobody signed its binding, so it names no account.
+    async fn paying_account(
+        &self,
+        headers: &HeaderMap,
+        account: Option<&str>,
+        person: &str,
+        key: bool,
+    ) -> Result<Option<String>, SignedRefusal> {
+        let Some(account) = account else {
+            return Ok(None);
+        };
+        let refuse = |reason: &str| {
+            tracing::info!(reason, "a call for an account was refused");
+            SignedRefusal::AccountRefused
+        };
+        let Some(members) = &self.members else {
+            return Err(refuse("off"));
+        };
+        if key {
+            return Err(refuse("key"));
+        }
+        if headers.contains_key(PROJECT_PLEDGE) {
+            return Err(refuse("project"));
+        }
+        account::resolve(members.as_ref(), person, account)
+            .await
+            .map(Some)
+            .map_err(|refusal| match refusal {
+                AccountRefusal::Refused => refuse("member"),
+                AccountRefusal::Unavailable => SignedRefusal::AccountUnavailable,
+            })
     }
 
     /// The project a call names, or `None` when it names none. The header there is always a project call: one that cannot be
@@ -404,6 +458,18 @@ impl SignedAgents {
             );
             return (Err(SignedRefusal::PromptInvalid), Bytes::new(), None);
         }
+        let paying_account = match self
+            .paying_account(
+                &parts.headers,
+                prompt.binding.account.as_deref(),
+                &account_id,
+                key.is_some(),
+            )
+            .await
+        {
+            Ok(account) => account,
+            Err(refusal) => return (Err(refusal), Bytes::new(), None),
+        };
         let project = match self
             .project(&parts.headers, &prompt.binding.thread, &account_id)
             .await
@@ -422,11 +488,12 @@ impl SignedAgents {
             message_id: id(prompt.binding.msg),
             project,
             key,
+            paying_account,
         };
         tracing::info!(
             thread_id = caller.thread_id.as_deref().unwrap_or("-"),
             message_id = caller.message_id.as_deref().unwrap_or("-"),
-            "a signed agent call is billed to the person who signed its prompt or its key's statement, or to its project's owner"
+            "a signed agent call is billed to the person who signed its prompt or its key's statement, to its project's owner, or to the account it was signed for"
         );
         (Ok(caller), bytes, content_type)
     }
@@ -505,6 +572,10 @@ impl SignedAgents {
                 .get(header::CONTENT_LENGTH)
                 .and_then(|v| v.to_str().ok())
                 .and_then(|v| v.parse().ok()),
+            contract: match one(&parts.headers, CONTRACT) {
+                None if parts.headers.contains_key(CONTRACT) => return Err(Reason::Malformed),
+                contract => contract,
+            },
         };
         let policy = Policy {
             audience: &self.audience,

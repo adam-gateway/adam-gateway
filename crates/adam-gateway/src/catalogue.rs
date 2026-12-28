@@ -822,6 +822,7 @@ mod tests {
             message_id: None,
             project: None,
             key: None,
+            paying_account: None,
         }
     }
 

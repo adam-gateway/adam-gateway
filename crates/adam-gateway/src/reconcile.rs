@@ -282,6 +282,8 @@ pub struct UsageRecord {
     pub account_id: String,
     /// The shared project it was spent in, and who spent it there.
     pub project: Option<crate::usage::ProjectUse>,
+    /// The member who spent it, when it was an account of several members and no project's.
+    pub member_id: Option<String>,
     /// The catalogue's model id.
     pub model: String,
     /// Input tokens, cached and written ones included.
@@ -315,6 +317,7 @@ impl UsageRecord {
             event_id: &self.event_id,
             account_id: &self.account_id,
             project: self.project.as_ref(),
+            member: self.member_id.as_deref(),
             model: &self.model,
             prompt_tokens: self.prompt_tokens,
             completion_tokens: self.completion_tokens,
@@ -389,20 +392,24 @@ fn usage_record(record: &Value) -> Option<UsageRecord> {
     let event_id = text(record, "event_id")?.to_owned();
     let account_id = text(record, "account_id")?.to_owned();
     let model = text(record, "model")?.to_owned();
-    // All three or none. A record with some of them is not one the gateway writes: read as a person's own, it would be charged
+    // All three, the member alone (an account's), or none. Any other record with some of them is not one the gateway writes: read as a person's own, it would be charged
     // past the project's limits.
-    let project = match (
+    let (project, member_id) = match (
         text(record, "project_id"),
         text(record, "member_id"),
         text(record, "currency"),
     ) {
-        (None, None, None) => None,
-        (Some(project), Some(member), Some(currency)) => Some(crate::usage::ProjectUse {
-            project_id: project.to_owned(),
-            member_id: member.to_owned(),
-            currency: currency.to_owned(),
-            api_key_id: text(record, "api_key_id").map(str::to_owned),
-        }),
+        (None, None, None) => (None, None),
+        (None, Some(member), None) => (None, Some(member.to_owned())),
+        (Some(project), Some(member), Some(currency)) => {
+            let project = crate::usage::ProjectUse {
+                project_id: project.to_owned(),
+                member_id: member.to_owned(),
+                currency: currency.to_owned(),
+                api_key_id: text(record, "api_key_id").map(str::to_owned),
+            };
+            (Some(project), None)
+        }
         _ => {
             tracing::warn!(
                 event_id,
@@ -425,6 +432,7 @@ fn usage_record(record: &Value) -> Option<UsageRecord> {
         event_id,
         account_id,
         project,
+        member_id,
         model,
         prompt_tokens,
         completion_tokens,
@@ -820,6 +828,7 @@ mod tests {
             thread_id: None,
             message_id: None,
             project: None,
+            member_id: None,
             event_id: "e1".into(),
             occurred_at: at("2026-12-04T10:00:00.123456789Z"),
             operation: "responses",

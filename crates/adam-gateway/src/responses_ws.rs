@@ -154,6 +154,11 @@ pub(crate) async fn upgrade(
         return GatewayError::Signed(crate::signed_agents::SignedRefusal::ProjectRefused)
             .into_response();
     }
+    // And an account's: whether the person is still a member of it is asked once for each request.
+    if caller.paying_account.is_some() {
+        return GatewayError::Signed(crate::signed_agents::SignedRefusal::AccountRefused)
+            .into_response();
+    }
     // The calls of this socket are signed calls only when the upgrade was: otherwise the caller has no person, whatever the edge's
     // headers said, and a person's own model is an unknown name on every message.
     if !on_signed_path {

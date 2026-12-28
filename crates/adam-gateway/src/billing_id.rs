@@ -359,6 +359,7 @@ mod tests {
                                 thread_id: None,
                                 message_id: None,
                                 project: None,
+                                member_id: None,
                                 event_id: "e".into(),
                                 operation: "responses",
                                 provider: "p".into(),

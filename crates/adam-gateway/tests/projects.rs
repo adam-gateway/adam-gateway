@@ -25,12 +25,14 @@ use adam_request_verify::cose::{Key, USE_PROMPT, aad, sha256, to_be_signed};
 use adam_request_verify::sign::{Signer, prompt_binding, seal};
 use adam_request_verify::testkit::{FixedClock, MemoryStore};
 use adam_request_verify::verify::{Limits, Verifier};
+use aws_lc_rs::rand::SystemRandom;
+use aws_lc_rs::signature::{
+    ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair, Ed25519KeyPair, KeyPair,
+};
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use ciborium::Value as Cbor;
 use common::{Harness, Options, start};
-use ring::rand::SystemRandom;
-use ring::signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair, Ed25519KeyPair, KeyPair};
 use serde_json::{Value, json};
 use tower::ServiceExt as _;
 
@@ -140,8 +142,7 @@ struct World {
 async fn device(keys: &MemoryStore, idp: &Ed25519KeyPair, sub: &str, kind: &str) -> Device {
     let rng = SystemRandom::new();
     let pkcs8 = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &rng).unwrap();
-    let pair =
-        EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, pkcs8.as_ref(), &rng).unwrap();
+    let pair = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, pkcs8.as_ref()).unwrap();
     let kid: [u8; 8] = sha256(pair.public_key().as_ref())[..8].try_into().unwrap();
     let signer = Signer::from_pkcs8(false, pkcs8.as_ref(), kid);
     let record = signer.prompt_record(sub, "device-1", kind, NOW - 100, NOW + 10_000);

@@ -185,6 +185,11 @@ pub(crate) async fn upgrade(
         return GatewayError::Signed(crate::signed_agents::SignedRefusal::ProjectRefused)
             .into_response();
     }
+    // And an account's: whether the person is still a member of it is asked once for each request.
+    if caller.paying_account.is_some() {
+        return GatewayError::Signed(crate::signed_agents::SignedRefusal::AccountRefused)
+            .into_response();
+    }
     let upgrade = match upgrade {
         Ok(upgrade) => upgrade,
         Err(rejection) => return rejection.into_response(),
@@ -730,6 +735,7 @@ impl Session {
             billing: crate::catalogue::Billing::Priced,
             account_id: billed_to.account_id,
             project: billed_to.project,
+            member_id: billed_to.member_id,
             model: self.entry.id.clone(),
             provider: self.entry.provider.clone(),
             azp: billed_to.azp,

@@ -368,6 +368,7 @@ async fn proxy(
         billing: crate::catalogue::Billing::Priced,
         account_id: billed_to.account_id,
         project: billed_to.project,
+        member_id: billed_to.member_id,
         model: entry.id.clone(),
         provider: entry.provider.clone(),
         azp: billed_to.azp,
