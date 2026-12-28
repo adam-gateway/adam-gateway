@@ -5,6 +5,11 @@
 //! `response_store_disabled`), and finds only the caller's own responses (another account's id is `404`). It is not metered,
 //! the limits and the balance do not apply, and no provider is called.
 //!
+//! An answer in a shared project is kept apart from the person's own chats ([`crate::identity::Caller::scope`]), and only an
+//! agent's signed call carries the project's statement. An app that reads the numbers names the project instead: `?project={uuid}`.
+//! The gateway then looks among the **caller's own** answers in that project, so the name opens nothing of anybody else, and
+//! asks nobody whether they still belong to it: what is told is how long their own conversation was.
+//!
 //! **The total is exact.** `used_tokens` is the last turn's usage, input plus output, as the next turn sends them: when the
 //! gateway would rebuild the chain for the next turn (the provider keeps no responses, or the last turn was a background
 //! one), it drops the reasoning items, so the last turn's reasoning tokens are taken off. `context_window` and
@@ -17,7 +22,7 @@ use adam_context::{
     Counting, Item, Kind, LastTurn, Part, ReasoningReplay, Tokenizer, estimate, free_tokens,
 };
 use axum::Json;
-use axum::extract::{Extension, Path, State};
+use axum::extract::{Extension, Path, RawQuery, State};
 use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Response};
 use serde_json::{Value, json};
@@ -25,8 +30,9 @@ use serde_json::{Value, json};
 use crate::api::Gateway;
 use crate::catalogue::CountTokenizer;
 use crate::error::GatewayError;
+use crate::project::pledge::is_uuid;
 use crate::provider::ProviderError;
-use crate::responses::{Link, chain, reader};
+use crate::responses::{Link, chain, param, query_pairs, reader};
 use crate::signed_agents::SignedCall;
 use crate::store::valid_response_id;
 use crate::tokens::Usage;
@@ -37,8 +43,9 @@ pub(crate) async fn context(
     signed: Option<Extension<SignedCall>>,
     headers: HeaderMap,
     Path(id): Path<String>,
+    RawQuery(query): RawQuery,
 ) -> Response {
-    match answer(&gateway, &headers, signed, &id).await {
+    match answer(&gateway, &headers, signed, &id, query.as_deref()).await {
         Ok(body) => Json(body).into_response(),
         Err(error) => error.into_response(),
     }
@@ -49,13 +56,20 @@ async fn answer(
     headers: &HeaderMap,
     signed: Option<Extension<SignedCall>>,
     id: &str,
+    query: Option<&str>,
 ) -> Result<Value, GatewayError> {
     let (caller, store) = reader(gateway, headers, signed).await?;
     if !valid_response_id(id) {
         return Err(GatewayError::ResponseNotFound(id.to_owned()));
     }
+    let query = query_pairs(query);
+    let scope = match param(&query, "project") {
+        None => caller.scope(),
+        Some(project) if is_uuid(project) => caller.scope_in(project),
+        Some(_) => return Err(GatewayError::ResponseNotFound(id.to_owned())),
+    };
     let latest = store
-        .get(&caller.scope(), id)
+        .get(&scope, id)
         .await
         .map_err(|_| {
             gateway.telemetry.response_store_failure("get");
@@ -65,7 +79,7 @@ async fn answer(
     let latest = crate::background::current(
         store.as_ref(),
         gateway.background.settings(),
-        &caller.scope(),
+        &scope,
         id,
         latest,
     )
@@ -109,14 +123,7 @@ async fn answer(
         reasoning_tokens: usage.reasoning_tokens,
     }
     .used_tokens(replay);
-    let links = chain(
-        store.as_ref(),
-        &gateway.telemetry,
-        &caller.scope(),
-        id,
-        latest,
-    )
-    .await?;
+    let links = chain(store.as_ref(), &gateway.telemetry, &scope, id, latest).await?;
     let turns = links.len();
     let counting = match model.extras.count_tokenizer {
         Some(CountTokenizer::O200kBase) => Counting::Tokenizer(Tokenizer::O200kBase),

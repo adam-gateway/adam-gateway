@@ -75,6 +75,18 @@ async fn context(harness: &Harness, account: &str, id: &str) -> (u16, Value) {
     (status, response.json().await.unwrap())
 }
 
+/// The same read of an answer written in the shared project `project`.
+async fn context_in(harness: &Harness, account: &str, id: &str, project: &str) -> (u16, Value) {
+    let path = format!("{RESPONSES}/{id}/context");
+    let response = call(harness, reqwest::Method::GET, &path, account)
+        .query(&[("project", project)])
+        .send()
+        .await
+        .unwrap();
+    let status = response.status().as_u16();
+    (status, response.json().await.unwrap())
+}
+
 /// Store one response of `account` as a create would: its object, its input items and the id it continued.
 async fn put(
     store: &MemoryResponseStore,
@@ -415,4 +427,48 @@ async fn the_total_is_the_last_usage_of_a_conversation_the_gateway_stored_itself
     // The two creates were metered; the context reads were not.
     tokio::time::sleep(Duration::from_millis(50)).await;
     assert_eq!(harness.usage.events().await.len(), 2);
+}
+
+/// An answer in a shared project is kept for the person in that project. The read finds it only when it names the project, and
+/// only for that person: the project is a place among the caller's own answers, never a way to another account's.
+#[tokio::test]
+async fn an_answer_of_a_project_is_found_by_its_person_who_names_the_project() {
+    const PROJECT: &str = "018f3c50-0000-7000-8000-0000000000aa";
+    const ELSEWHERE: &str = "018f3c50-0000-7000-8000-0000000000bb";
+    let (harness, store) = gateway(true).await;
+    three_turns(&store, &format!("acct-1:project:{PROJECT}"), "m-tok").await;
+
+    let (status, body) = context_in(&harness, "acct-1", "resp_t3", PROJECT).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["turns"], 3);
+    assert_eq!(body["used_tokens"], 1000);
+
+    // Without the project, in another one, by another person, or with a name that is no project's.
+    let (status, body) = context(&harness, "acct-1", "resp_t3").await;
+    assert_eq!(
+        (status, &body["error"]["code"]),
+        (404, &json!("response_not_found"))
+    );
+    for (account, project) in [
+        ("acct-1", ELSEWHERE),
+        ("acct-2", PROJECT),
+        ("acct-1", ""),
+        ("acct-1", "x"),
+        ("acct", &format!("1:project:{PROJECT}")),
+    ] {
+        let (status, body) = context_in(&harness, account, "resp_t3", project).await;
+        assert_eq!(
+            (status, &body["error"]["code"]),
+            (404, &json!("response_not_found")),
+            "{account} in {project:?}"
+        );
+    }
+
+    // An answer of the person's own chats is not one of a project.
+    three_turns(&store, "acct-3", "m-tok").await;
+    assert_eq!(context(&harness, "acct-3", "resp_t3").await.0, 200);
+    assert_eq!(
+        context_in(&harness, "acct-3", "resp_t3", PROJECT).await.0,
+        404
+    );
 }

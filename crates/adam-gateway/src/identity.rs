@@ -66,8 +66,14 @@ impl Caller {
     pub fn scope(&self) -> String {
         match &self.project {
             None => self.account_id.clone(),
-            Some(call) => format!("{}:{PROJECT_SCOPE}{}", self.account_id, call.pledge.project),
+            Some(call) => self.scope_in(&call.pledge.project),
         }
+    }
+
+    /// [`Self::scope`] of this person's calls in the shared project `project`, a checked UUID. It is always under their own
+    /// account, so it never leads to what somebody else keeps there.
+    pub(crate) fn scope_in(&self, project: &str) -> String {
+        format!("{}:{PROJECT_SCOPE}{project}", self.account_id)
     }
 
     /// The person whose own model keys this call may use: the verified person who spends their own account. In a project

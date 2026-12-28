@@ -310,7 +310,7 @@ pub(crate) async fn chain(
 // ---- the reads ----
 
 /// The query's pairs, decoded.
-fn query_pairs(raw: Option<&str>) -> Vec<(String, String)> {
+pub(crate) fn query_pairs(raw: Option<&str>) -> Vec<(String, String)> {
     let Some(raw) = raw.filter(|q| !q.is_empty()) else {
         return Vec::new();
     };
@@ -323,7 +323,7 @@ fn query_pairs(raw: Option<&str>) -> Vec<(String, String)> {
         .unwrap_or_default()
 }
 
-fn param<'a>(pairs: &'a [(String, String)], name: &str) -> Option<&'a str> {
+pub(crate) fn param<'a>(pairs: &'a [(String, String)], name: &str) -> Option<&'a str> {
     pairs
         .iter()
         .rev()
