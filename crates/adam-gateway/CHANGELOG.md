@@ -1,5 +1,12 @@
 # Changelog
 
+## [6.18.2](https://github.com/vaam-apps/adam-gateway/compare/adam-gateway-v6.18.1...adam-gateway-v6.18.2) (2026-12-28)
+
+
+### Bug Fixes
+
+* **adam-gateway:** send a tool's images and files as such, not as base64 text ([#175](https://github.com/vaam-apps/adam-gateway/issues/175)) ([f42e153](https://github.com/vaam-apps/adam-gateway/commit/f42e1536f53b5f45447f5f467430215947cb931e))
+
 ## [6.18.1](https://github.com/vaam-apps/adam-gateway/compare/adam-gateway-v6.18.0...adam-gateway-v6.18.1) (2026-12-28)
 
 
