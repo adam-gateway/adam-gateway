@@ -33,6 +33,10 @@ scaled so that it sums to the total.
 
 - **Who.** The call needs the identity a create needs (`401` without one). It finds only the caller's own responses: another
   account's id is `404` `response_not_found`, as for any stored response.
+- **In a shared project.** What a person's call in a shared project answered is kept for that person in that project, apart from
+  their own chats. Name the project to read it: `GET /openai/v1/responses/{id}/context?project={project id}`. The gateway looks
+  among the caller's own responses in that project. Without `project` such an id is `404` `response_not_found`, and so is the id of
+  another person's response in the project, or a `project` that is not a lowercase UUID.
 - **Store.** Without `responses.store` the call answers `501` `response_store_disabled`, as the other stored-response reads do.
   A store that does not answer is `503` `response_store_unavailable`.
 - **Cost.** The call is not metered. The rate limits and the balance check do not apply. The gateway calls no provider.
