@@ -1,5 +1,12 @@
 # Changelog
 
+## [6.21.0](https://github.com/vaam-apps/adam-gateway/compare/adam-gateway-v6.20.0...adam-gateway-v6.21.0) (2026-12-28)
+
+
+### Features
+
+* **gateway:** carry what Claude Code and Codex send to Chat Completions providers ([#184](https://github.com/vaam-apps/adam-gateway/issues/184)) ([5087f3d](https://github.com/vaam-apps/adam-gateway/commit/5087f3dd83d14da8feab83ab39d67356fb7bf708))
+
 ## [6.20.0](https://github.com/vaam-apps/adam-gateway/compare/adam-gateway-v6.19.0...adam-gateway-v6.20.0) (2026-12-28)
 
 
