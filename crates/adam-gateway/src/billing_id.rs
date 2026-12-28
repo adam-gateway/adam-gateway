@@ -5,7 +5,7 @@
 //!   call are `<billing_id>:<meter>` ([`crate::debit`]). Nothing of the debit, the outbox or the reconciler changes.
 //! * **Where.** In the `usage` of each front door's final answer: the Responses object (and its last event, `response.completed`,
 //!   `response.incomplete` or `response.failed`, because a header would go out before the answer ends), the Chat Completions
-//!   `usage` and the Messages `usage` of the last `message_delta`. A stored response keeps it, so a later read gives the same value.
+//!   `usage`, the Messages `usage` of the last `message_delta` and key `5` of the compact stream's trailer (ADR-AG-0011). A stored response keeps it, so a later read gives the same value.
 //! * **When.** Only a call that is metered *and* debited has it: a 2xx answer whose usage counts at least one token, on a gateway
 //!   whose usage sink debits ([`crate::usage::UsageSink::debits`]). Any other call has no `billing_id`: the field is **left out**,
 //!   never `null`, as the usage's other optional fields are (`reasoning_tokens` and `cache_write_tokens` are left out when unknown).

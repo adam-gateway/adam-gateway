@@ -144,7 +144,8 @@ async fn a_llamacpp_completion_has_no_reasoning_count_and_the_trailer_leaves_it_
             input_tokens: 18,
             output_tokens: 64,
             cached_input_tokens: Some(0),
-            reasoning_output_tokens: None
+            reasoning_output_tokens: None,
+            billing_id: None,
         }
     );
 }
@@ -181,7 +182,8 @@ async fn the_first_token_goes_at_once_then_a_batch_every_fifty_ms() {
             input_tokens: 12,
             output_tokens: 7,
             cached_input_tokens: Some(4),
-            reasoning_output_tokens: Some(2)
+            reasoning_output_tokens: Some(2),
+            billing_id: None,
         }
     );
     assert_eq!(got.len(), 4);
