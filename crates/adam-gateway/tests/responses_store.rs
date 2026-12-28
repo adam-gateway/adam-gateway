@@ -235,6 +235,28 @@ async fn a_chat_completions_upstream_is_stored_for_a_json_and_a_streamed_answer(
     assert_eq!(stored(&harness, "acc_a", &id).await, answer);
 }
 
+#[tokio::test]
+async fn a_compact_answer_names_the_id_it_is_stored_under() {
+    let (harness, _) = chat_upstream().await;
+    harness.stub.gate.notify_one();
+    let compact = call(&harness, reqwest::Method::POST, RESPONSES, "acc_a")
+        .header("accept", "application/cbor-seq")
+        .json(&json!({"model": "m-stream", "input": "hi"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(compact.status(), 200);
+    let items = adam_llm_stream::Decoder::new()
+        .push(&compact.bytes().await.unwrap())
+        .unwrap();
+    let adam_llm_stream::Item::Header { id, .. } = &items[0] else {
+        panic!("the first item is not the header");
+    };
+    // A caller of the compact stream sees no other id, so this is the one it continues from.
+    assert_gateway_id(id);
+    assert_eq!(stored(&harness, "acc_a", id).await["id"], id.as_str());
+}
+
 /// `resp_` and a simple UUID: the gateway's own id.
 fn assert_gateway_id(id: &str) {
     let hex = id

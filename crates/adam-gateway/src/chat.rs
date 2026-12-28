@@ -1330,8 +1330,14 @@ impl ResponsesRenderer {
         out
     }
 
-    /// The events as one chunk: their Responses SSE rendering and the events themselves.
-    pub fn chunk(&mut self, events: Vec<Event>) -> Chunk {
+    /// The events as one chunk: their Responses SSE rendering and the events themselves. Both name the answer by the
+    /// gateway's id, the one the response store keeps it under (ADR-AG-0001, decision 5). The provider's stays in `meta`.
+    pub fn chunk(&mut self, mut events: Vec<Event>) -> Chunk {
+        for event in &mut events {
+            if let Event::Created { id, .. } = event {
+                *id = Some(self.id.clone());
+            }
+        }
         let mut raw = String::new();
         for event in &events {
             for (name, body) in self.push(event) {
