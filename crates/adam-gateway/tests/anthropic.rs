@@ -63,7 +63,8 @@ async fn the_compact_stream_and_the_usage_facts_sum_the_three_input_counts() {
             input_tokens: 1000,
             output_tokens: 500,
             cached_input_tokens: Some(400),
-            reasoning_output_tokens: None
+            reasoning_output_tokens: None,
+            billing_id: None,
         })
     ));
     let usage = gw.usage.wait_for(1).await;

@@ -324,6 +324,7 @@ mod tests {
             output_tokens: out,
             cached_input_tokens: None,
             reasoning_output_tokens: None,
+            billing_id: None,
         }
     }
 

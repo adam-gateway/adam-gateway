@@ -564,3 +564,84 @@ async fn a_translated_upstream_streams_it_the_same_way() {
     let id = billing_id(&last["response"]["usage"]);
     w.assert_debited_under(&id, 1).await;
 }
+
+/// The compact stream has it in its trailer (ADR-AG-0011), and what is stored of such an answer keeps it, on a Responses upstream and
+/// on a translated one.
+#[tokio::test]
+async fn a_compact_answer_has_it_in_its_trailer_and_its_stored_response_keeps_it() {
+    for w in [
+        debiting().await,
+        debiting_over(Options {
+            chat: Some(ChatFlavour::default()),
+            ..Options::default()
+        })
+        .await,
+    ] {
+        w.harness.stub.gate.notify_one();
+        let body = w
+            .harness
+            .post(RESPONSES, &json!({"model": "m-stream", "input": "hi"}))
+            .header("accept", "application/cbor-seq")
+            .send()
+            .await
+            .unwrap()
+            .bytes()
+            .await
+            .unwrap();
+        let items = adam_llm_stream::Decoder::new().push(&body).unwrap();
+        let Some(adam_llm_stream::Item::Header { id: response, .. }) = items.first() else {
+            panic!("no header: {items:?}");
+        };
+        let Some(adam_llm_stream::Item::Trailer {
+            billing_id: Some(id),
+            ..
+        }) = items.last()
+        else {
+            panic!("no billing id: {items:?}");
+        };
+        common::assert_billing_id_form(id);
+        w.assert_debited_under(id, 1).await;
+        let mut kept = Value::Null;
+        for _ in 0..200 {
+            let read = w
+                .harness
+                .client
+                .get(format!("{}{RESPONSES}/{response}", w.harness.base))
+                .header("x-edge-verified", "1")
+                .header("x-account-id", "acc_test")
+                .header("x-edge-kind", "phone")
+                .send()
+                .await
+                .unwrap();
+            if read.status() == 200 {
+                kept = read.json().await.unwrap();
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(billing_id(&kept["usage"]), *id);
+    }
+}
+
+/// A gateway that debits nothing leaves the key out of the trailer.
+#[tokio::test]
+async fn a_compact_answer_that_is_not_debited_has_none() {
+    let harness = start(Options::default()).await;
+    harness.stub.gate.notify_one();
+    let body = harness
+        .post(RESPONSES, &json!({"model": "m-stream", "input": "hi"}))
+        .header("accept", "application/cbor-seq")
+        .send()
+        .await
+        .unwrap()
+        .bytes()
+        .await
+        .unwrap();
+    assert!(matches!(
+        adam_llm_stream::Decoder::new().push(&body).unwrap().last(),
+        Some(adam_llm_stream::Item::Trailer {
+            billing_id: None,
+            ..
+        })
+    ));
+}

@@ -196,6 +196,7 @@ impl Converter {
                         output_tokens: usage.output_tokens,
                         cached_input_tokens: Some(usage.cached_tokens),
                         reasoning_output_tokens: usage.reasoning_tokens,
+                        billing_id: meta.billing_id,
                     },
                     out,
                 );

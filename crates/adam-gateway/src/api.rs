@@ -1180,6 +1180,8 @@ async fn proxy(
             content_type,
             chunks,
         } => {
+            // Stamped in both forms: what the response store keeps is read from the same bytes.
+            let chunks = chunks.stamping_raw();
             let mut response = if compact {
                 let body =
                     crate::compact::compact(chunks, entry.id.clone(), gateway.telemetry.clone());
@@ -1187,7 +1189,6 @@ async fn proxy(
             } else {
                 Response::new(Body::from_stream(
                     chunks
-                        .stamping_raw()
                         .map_ok(|chunk| chunk.raw)
                         // An empty piece is no frame of the answer: over HTTP/2 it would leave as an empty DATA frame.
                         .try_filter(|raw| futures_util::future::ready(!raw.is_empty()))

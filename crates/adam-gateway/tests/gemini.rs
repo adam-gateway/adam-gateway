@@ -66,7 +66,8 @@ async fn usage_reads_the_cached_count_and_the_thinking_count_and_sums_candidates
             input_tokens: 1000,
             output_tokens: 500,
             cached_input_tokens: Some(400),
-            reasoning_output_tokens: Some(120)
+            reasoning_output_tokens: Some(120),
+            billing_id: None,
         })
     ));
     let usage = gw.usage.wait_for(1).await;
