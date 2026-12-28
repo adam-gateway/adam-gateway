@@ -14,6 +14,8 @@
 //! An image whose format the provider does not take is converted to PNG first ([`crate::image_convert`]), whether it came by id
 //! or as a base64 `data:` URL.
 //!
+//! A tool's result (`function_call_output`) whose `output` is a list of parts is read the same way.
+//!
 //! **What a call carries** (row 668). The newest turn's files come first (the files of the last `user` message and what follows
 //! it), then earlier ones, newest first, up to [`MAX_FILES_PER_CALL`] files and [`MAX_BYTES_PER_CALL`] bytes. A file left out is
 //! named in a marked line, `[file <h16> "<name>" <type>: sent earlier, not resent]`, so the model knows it exists. Only a part
@@ -286,7 +288,7 @@ impl Files {
         };
         for (item, part, new) in replaced {
             if let Some(Value::Array(content)) =
-                items.get_mut(item).and_then(|i| i.get_mut("content"))
+                items.get_mut(item).and_then(|i| i.get_mut(parts_key(i)))
                 && let Some(slot) = content.get_mut(part)
             {
                 *slot = new;
@@ -503,13 +505,21 @@ fn not_resent(slot: &Slot, part: &Value, media_type: &str) -> Value {
     })
 }
 
+/// Where an item keeps its content parts: a tool's result in `output`, everything else in `content`.
+fn parts_key(item: &Value) -> &'static str {
+    match item.get("type").and_then(Value::as_str) {
+        Some("function_call_output") => "output",
+        _ => "content",
+    }
+}
+
 fn part_at<'a>(request: &'a Map<String, Value>, slot: &Slot) -> &'a Value {
     static NULL: Value = Value::Null;
     request
         .get("input")
         .and_then(Value::as_array)
         .and_then(|items| items.get(slot.item))
-        .and_then(|item| item.get("content"))
+        .and_then(|item| item.get(parts_key(item)))
         .and_then(Value::as_array)
         .and_then(|content| content.get(slot.part))
         .unwrap_or(&NULL)
@@ -539,7 +549,7 @@ fn priority<'a>(named: &[&'a Slot], newest: usize) -> Vec<&'a Slot> {
     current
 }
 
-/// Every `input_file` and `input_image` part of the input's messages, checked for what needs no read: a part that names a file
+/// Every `input_file` and `input_image` part of the input's messages and tool results, checked for what needs no read: a part that names a file
 /// has a well-formed id, no part mixes an id with its bytes, no `file_url` is taken, and `refuse` refuses an `input_file`.
 fn scan(request: &Map<String, Value>, mode: FilesMode) -> Result<Vec<Slot>, FileRefusal> {
     let mut slots = Vec::new();
@@ -547,7 +557,7 @@ fn scan(request: &Map<String, Value>, mode: FilesMode) -> Result<Vec<Slot>, File
         return Ok(slots);
     };
     for (item, value) in items.iter().enumerate() {
-        let Some(Value::Array(content)) = value.get("content") else {
+        let Some(Value::Array(content)) = value.get(parts_key(value)) else {
             continue;
         };
         for (part, value) in content.iter().enumerate() {

@@ -627,3 +627,35 @@ async fn input_tokens_counts_the_resolved_file() {
     assert!(body.contains("a file that is counted"), "{body}");
     assert!(!body.contains(&id(1)));
 }
+
+#[tokio::test]
+async fn a_file_and_an_image_in_a_tool_s_result_are_resolved_like_a_person_s() {
+    let (harness, _) = gateway(Some(files_of(FilesMode::Extract, None)), false).await;
+    let pdf = format!("data:application/pdf;base64,{}", b64(b"%PDF-1.4 x"));
+    let picture = format!("data:image/gif;base64,{}", b64(&gif()));
+    let response = create(
+        &harness,
+        json!([
+            user(&[json!({"type": "input_text", "text": "read both"})]),
+            {"type": "function_call", "call_id": "c1", "name": "read", "arguments": "{}"},
+            {"type": "function_call_output", "call_id": "c1", "output": [
+                {"type": "input_text", "text": "read"},
+                {"type": "input_file", "filename": "a.pdf", "file_data": pdf},
+                {"type": "input_image", "image_url": picture}]}
+        ]),
+        json!({}),
+    )
+    .await;
+    assert_eq!(response.status(), 200);
+    let input = upstream_input(&harness).await;
+    let output = input[2]["output"].as_array().unwrap();
+    assert_eq!(text_of(&output[0]), "read");
+    assert_eq!(output[1]["type"], "input_text");
+    assert!(text_of(&output[1]).contains("the pdf's text"));
+    assert!(
+        output[2]["image_url"]
+            .as_str()
+            .unwrap()
+            .starts_with("data:image/png;base64,")
+    );
+}

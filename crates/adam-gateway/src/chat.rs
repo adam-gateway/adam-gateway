@@ -159,6 +159,68 @@ pub fn base_chat_request(body: &Map<String, Value>) -> Result<Map<String, Value>
     chat_request(body, None)
 }
 
+/// A tool's result as Chat Completions carries it: the text of the `tool` message, and the images, which that message has no
+/// place for (a `tool` message holds text only).
+struct ToolResult {
+    text: String,
+    images: Vec<Value>,
+}
+
+/// Whether a `function_call_output`'s list is a list of content parts, and not a tool's own JSON.
+fn is_content(parts: &[Value]) -> bool {
+    !parts.is_empty()
+        && parts.iter().all(|part| {
+            matches!(
+                part.get("type").and_then(Value::as_str),
+                Some("input_text" | "output_text" | "text" | "input_image" | "input_file")
+            )
+        })
+}
+
+/// A `function_call_output`'s `output`: a string, a list of content parts, or a tool's own JSON, which goes as it is written.
+/// The bytes of an image never go as text: the model would read base64, and the person would pay for each of its tokens.
+fn tool_result(output: Option<&Value>) -> Result<ToolResult, Unsupported> {
+    let parts = match output {
+        Some(Value::Array(parts)) if is_content(parts) => parts,
+        other => {
+            let text = match other {
+                Some(Value::String(text)) => text.clone(),
+                Some(other) => other.to_string(),
+                None => String::new(),
+            };
+            return Ok(ToolResult {
+                text,
+                images: Vec::new(),
+            });
+        }
+    };
+    let mut lines = Vec::new();
+    let mut images = Vec::new();
+    for part in parts {
+        match content_text(std::slice::from_ref(part))? {
+            Value::String(text) => lines.push(text),
+            Value::Array(image) => images.extend(image),
+            _ => {}
+        }
+    }
+    match images.len() {
+        0 => {}
+        1 => lines.push("[1 image, in the next user message]".to_owned()),
+        n => lines.push(format!("[{n} images, in the next user message]")),
+    }
+    Ok(ToolResult {
+        text: lines.join("\n"),
+        images,
+    })
+}
+
+/// The images of a batch of tool results, as one `user` message after the batch.
+fn flush_tool_images(images: &mut Vec<Value>, messages: &mut Vec<Value>) {
+    if !images.is_empty() {
+        messages.push(json!({"role": "user", "content": std::mem::take(images)}));
+    }
+}
+
 /// The text of a Responses `reasoning` item: its summary parts, else its content parts, joined.
 fn reasoning_item_text(item: &Value) -> String {
     ["summary", "content"]
@@ -281,6 +343,9 @@ fn chat_request(
         }
     }
     let mut messages: Vec<Value> = Vec::new();
+    // The images of the tool results read so far. The results of one batch of calls must follow each other, so the images wait
+    // for the item after the last of them.
+    let mut tool_images: Vec<Value> = Vec::new();
     if let Some(text) = body.get("instructions").and_then(Value::as_str) {
         messages.push(json!({"role": "system", "content": text}));
     }
@@ -288,11 +353,14 @@ fn chat_request(
         Some(Value::String(text)) => messages.push(json!({"role": "user", "content": text})),
         Some(Value::Array(items)) => {
             for item in items {
-                match item
+                let kind = item
                     .get("type")
                     .and_then(Value::as_str)
-                    .unwrap_or("message")
-                {
+                    .unwrap_or("message");
+                if kind != "function_call_output" {
+                    flush_tool_images(&mut tool_images, &mut messages);
+                }
+                match kind {
                     "message" => {
                         let role = match item.get("role").and_then(Value::as_str) {
                             Some("developer") => "system",
@@ -337,15 +405,16 @@ fn chat_request(
                         }
                     }
                     "function_call_output" => {
-                        let output = match item.get("output") {
-                            Some(Value::String(text)) => text.clone(),
-                            Some(other) => other.to_string(),
-                            None => String::new(),
-                        };
+                        let result = tool_result(item.get("output"))?;
+                        if !result.images.is_empty() {
+                            let call = item.get("call_id").and_then(Value::as_str).unwrap_or("");
+                            tool_images.push(json!({"type": "text", "text": format!("[returned by tool call {call}]")}));
+                            tool_images.extend(result.images);
+                        }
                         messages.push(json!({
                             "role": "tool",
                             "tool_call_id": item.get("call_id").cloned().unwrap_or(Value::Null),
-                            "content": output,
+                            "content": result.text,
                         }));
                     }
                     // Kept only for a provider that takes it back ([`base_chat_request_replaying_reasoning`]).
@@ -357,6 +426,7 @@ fn chat_request(
                     _ => return Err("an input item this provider's wire cannot carry"),
                 }
             }
+            flush_tool_images(&mut tool_images, &mut messages);
         }
         _ => return Err("`input` is missing"),
     }
@@ -1440,6 +1510,87 @@ mod tests {
             calls,
             [("c1", "get", "{\"a\":1}"), ("c2", "put", "{\"b\":2}")]
         );
+    }
+
+    #[test]
+    fn an_image_a_tool_returns_goes_in_a_user_message_after_the_batch_of_results() {
+        let body = json!({"model": "m", "input": [
+            {"role": "user", "content": "look"},
+            {"type": "function_call", "call_id": "c1", "name": "read", "arguments": "{}"},
+            {"type": "function_call", "call_id": "c2", "name": "read", "arguments": "{}"},
+            {"type": "function_call_output", "call_id": "c1", "output": [
+                {"type": "input_text", "text": "Image read"},
+                {"type": "input_image", "image_url": "data:image/png;base64,AAAA", "detail": "auto"}]},
+            {"type": "function_call_output", "call_id": "c2", "output": [
+                {"type": "input_text", "text": "one"}, {"type": "input_text", "text": "two"}]},
+            {"type": "function_call", "call_id": "c3", "name": "read", "arguments": "{}"},
+            {"type": "function_call_output", "call_id": "c3", "output": [
+                {"type": "input_image", "image_url": "data:image/png;base64,BBBB"}]}]});
+        let request = Value::Object(base_chat_request(body.as_object().unwrap()).unwrap());
+        let messages = request["messages"].as_array().unwrap();
+        let roles: Vec<&str> = messages
+            .iter()
+            .map(|m| m["role"].as_str().unwrap())
+            .collect();
+        // No message stands between the results of one batch of calls.
+        assert_eq!(
+            roles,
+            [
+                "user",
+                "assistant",
+                "tool",
+                "tool",
+                "user",
+                "assistant",
+                "tool",
+                "user"
+            ]
+        );
+        assert_eq!(
+            messages[2]["content"],
+            "Image read\n[1 image, in the next user message]"
+        );
+        assert_eq!(messages[3]["content"], "one\ntwo");
+        assert_eq!(
+            messages[4]["content"],
+            json!([
+                {"type": "text", "text": "[returned by tool call c1]"},
+                {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}}])
+        );
+        assert_eq!(
+            messages[6]["content"],
+            "[1 image, in the next user message]"
+        );
+        assert_eq!(
+            messages[7]["content"][1]["image_url"]["url"],
+            "data:image/png;base64,BBBB"
+        );
+        assert_eq!(request.to_string().matches("AAAA").count(), 1);
+    }
+
+    #[test]
+    fn a_tool_result_that_is_not_a_list_of_parts_stays_its_json() {
+        for output in [
+            json!({"temp": 3}),
+            json!([1, 2]),
+            json!([{"type": "row"}]),
+            json!([]),
+        ] {
+            let body = json!({"model": "m", "input": [
+                {"type": "function_call", "call_id": "c1", "name": "f", "arguments": "{}"},
+                {"type": "function_call_output", "call_id": "c1", "output": output}]});
+            let request = base_chat_request(body.as_object().unwrap()).unwrap();
+            assert_eq!(request["messages"][1]["content"], output.to_string());
+        }
+    }
+
+    #[test]
+    fn a_file_a_tool_returns_is_refused_when_nothing_made_it_text() {
+        let body = json!({"model": "m", "input": [
+            {"type": "function_call", "call_id": "c1", "name": "read", "arguments": "{}"},
+            {"type": "function_call_output", "call_id": "c1", "output": [
+                {"type": "input_file", "filename": "a.pdf", "file_data": "data:application/pdf;base64,AAAA"}]}]});
+        assert!(base_chat_request(body.as_object().unwrap()).is_err());
     }
 
     #[test]
