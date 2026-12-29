@@ -845,6 +845,95 @@ async fn previous_response_id_is_emulated_for_a_responses_provider_that_keeps_no
     );
 }
 
+/// A Responses provider that keeps no response renders one chat template, which can refuse a system message that is not the
+/// first (llama.cpp with Qwen): every system text goes in `instructions`, in order, the ones of the kept history too.
+#[tokio::test]
+async fn a_responses_provider_that_keeps_no_response_gets_one_system_text() {
+    let (harness, _) = gateway(Options {
+        keeps_responses: false,
+        ..Options::default()
+    })
+    .await;
+    let first = create(
+        &harness,
+        "acc_a",
+        &json!({"model": "m-json", "instructions": "be brief", "metadata": {"stub_id": "resp_first"}, "input": [
+            {"type": "message", "role": "developer", "content": [{"type": "input_text", "text": "the rules"}]},
+            {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "hi"}]},
+            {"role": "system", "content": "the date changed"}]}),
+    )
+    .await;
+    assert_eq!(first.status(), 200);
+    stored(&harness, "acc_a", "resp_first").await;
+    let second = create(
+        &harness,
+        "acc_a",
+        &json!({"model": "m-json", "previous_response_id": "resp_first", "instructions": "be kind", "input": "next"}),
+    )
+    .await;
+    assert_eq!(second.status(), 200);
+    let compacted = call(
+        &harness,
+        reqwest::Method::POST,
+        &format!("{RESPONSES}/compact"),
+        "acc_a",
+    )
+    .json(
+        &json!({"model": "m-json", "instructions": "be brief", "input": [
+        {"role": "user", "content": "hi"}, {"role": "developer", "content": "the rules"}]}),
+    )
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(compacted.status(), 200);
+
+    let seen = harness.stub.seen.lock().await;
+    let bodies: Vec<_> = seen.iter().map(|s| &s.body).collect();
+    let roles = |body: &Value| -> Vec<String> {
+        let items = body["input"].as_array().unwrap().iter();
+        items
+            .map(|item| item["role"].as_str().unwrap_or("answer").to_owned())
+            .collect()
+    };
+    assert_eq!(bodies.len(), 3);
+    assert_eq!(
+        bodies[0]["instructions"],
+        "be brief\n\nthe rules\n\nthe date changed"
+    );
+    assert_eq!(roles(bodies[0]), ["user"]);
+    assert_eq!(
+        bodies[1]["instructions"],
+        "be kind\n\nthe rules\n\nthe date changed"
+    );
+    assert_eq!(roles(bodies[1]), ["user", "answer", "user"]);
+    let summarising = bodies[2]["instructions"].as_str().unwrap();
+    assert!(
+        summarising.ends_with("\n\nbe brief\n\nthe rules"),
+        "{summarising}"
+    );
+    assert_eq!(roles(bodies[2]), ["user", "user"]);
+}
+
+/// A provider that keeps its responses reads the roles itself: nothing of the input moves.
+#[tokio::test]
+async fn a_responses_provider_that_keeps_its_responses_gets_every_message_in_its_place() {
+    let (harness, _) = gateway(Options::default()).await;
+    let input = json!([
+        {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "hi"}]},
+        {"type": "message", "role": "developer", "content": [{"type": "input_text", "text": "the rules"}]}]);
+    let answer = create(
+        &harness,
+        "acc_a",
+        &json!({"model": "m-json", "instructions": "be brief", "input": input}),
+    )
+    .await;
+    assert_eq!(answer.status(), 200);
+    let seen = harness.stub.seen.lock().await;
+    let body = &seen.last().unwrap().body;
+    assert_eq!(body["instructions"], "be brief");
+    assert_eq!(body["input"], input);
+}
+
 #[tokio::test]
 async fn without_a_store_the_endpoints_answer_501_and_a_create_behaves_as_before() {
     let harness = start(Options {

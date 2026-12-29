@@ -278,6 +278,48 @@ pub(crate) fn drop_reasoning(request: &mut Map<String, Value>) {
     }
 }
 
+/// Put the `system` and `developer` messages of the request's `input` in its `instructions`, in order. A message with a part
+/// that is not text stays where it is: nothing the caller sent is lost.
+pub(crate) fn one_system_text(request: &mut Map<String, Value>) {
+    let mut texts: Vec<String> = Vec::new();
+    if let Some(Value::Array(items)) = request.get_mut("input") {
+        items.retain(|item| match system_text(item) {
+            Some(text) => {
+                texts.extend(text);
+                false
+            }
+            None => true,
+        });
+    }
+    if texts.is_empty() {
+        return;
+    }
+    if let Some(first) = request.get("instructions").and_then(Value::as_str)
+        && !first.is_empty()
+    {
+        texts.insert(0, first.to_owned());
+    }
+    request.insert("instructions".to_owned(), json!(texts.join("\n\n")));
+}
+
+/// The texts of a `system` or `developer` message; `None` for any other item, and for one that holds more than text.
+fn system_text(item: &Value) -> Option<Vec<String>> {
+    if !matches!(
+        item.get("role").and_then(Value::as_str),
+        Some("system" | "developer")
+    ) {
+        return None;
+    }
+    match item.get("content")? {
+        Value::String(text) => Some(vec![text.clone()]),
+        Value::Array(parts) => parts
+            .iter()
+            .map(|part| part.get("text").and_then(Value::as_str).map(str::to_owned))
+            .collect(),
+        _ => None,
+    }
+}
+
 /// A stored response and its own input items: one link of a chain.
 pub(crate) type Link = (StoredResponse, Vec<Value>);
 

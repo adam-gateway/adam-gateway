@@ -35,6 +35,9 @@
   (each stored response records the id it continued), then the new input, in `input`, with the id removed. A chain with a missing
   link (expired or deleted), or longer than 4096 responses, is `404` `response_not_found` like an unknown id: the caller sends the
   whole conversation again. The earlier `instructions` are not carried over, and reasoning items are dropped. `conversation` is still refused on a translated upstream. Without a store, nothing changes.
+- **One system text.** A Responses provider with `keepsResponses: false` gets every `system` and `developer` message in
+  `instructions`, in order, on every create and on the summarising call of `compact`: a chat template can refuse a system message that is not the first. What the store keeps
+  is what the caller sent. A provider that keeps its responses gets every message in its place.
 - **`"tools": "previous"`.** A create that continues a stored response may send this word instead of the list (ADR-AG-0015): the
   gateway puts the tools of that response in its place, on every upstream. A stored response without tools is `404`
   `previous_tools_not_found`, and the word without `previous_response_id` is `400`. A create that leaves `tools` out has none, as
