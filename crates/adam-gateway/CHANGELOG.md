@@ -1,5 +1,12 @@
 # Changelog
 
+## [6.21.2](https://github.com/vaam-apps/adam-gateway/compare/adam-gateway-v6.21.1...adam-gateway-v6.21.2) (2026-12-29)
+
+
+### Bug Fixes
+
+* **gateway:** a schema's fields reach the model in the caller's order ([#194](https://github.com/vaam-apps/adam-gateway/issues/194)) ([3489301](https://github.com/vaam-apps/adam-gateway/commit/348930130715328905b8958aef2f9997dda7671d))
+
 ## [6.21.1](https://github.com/vaam-apps/adam-gateway/compare/adam-gateway-v6.21.0...adam-gateway-v6.21.1) (2026-12-29)
 
 
