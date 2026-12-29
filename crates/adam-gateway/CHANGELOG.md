@@ -1,5 +1,12 @@
 # Changelog
 
+## [6.21.3](https://github.com/vaam-apps/adam-gateway/compare/adam-gateway-v6.21.2...adam-gateway-v6.21.3) (2026-12-29)
+
+
+### Bug Fixes
+
+* **gateway:** a server with one chat template gets one system text ([#196](https://github.com/vaam-apps/adam-gateway/issues/196)) ([2b70a8b](https://github.com/vaam-apps/adam-gateway/commit/2b70a8bc3ec49f6886912be0710195c4e0833093))
+
 ## [6.21.2](https://github.com/vaam-apps/adam-gateway/compare/adam-gateway-v6.21.1...adam-gateway-v6.21.2) (2026-12-29)
 
 
