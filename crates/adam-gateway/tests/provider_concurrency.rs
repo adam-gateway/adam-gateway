@@ -220,10 +220,14 @@ async fn a_store_that_does_not_answer_refuses_503() {
     assert!(harness.stub.seen.lock().await.is_empty());
 }
 
+/// A prefix of its own, so a run never meets another's keys. The counter keeps two tests of one process apart even when
+/// they read the clock at the same instant.
 fn prefix() -> String {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     format!(
-        "gwtest-provcap-{}-{}:",
+        "gwtest-provcap-{}-{}-{}:",
         std::process::id(),
+        NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
