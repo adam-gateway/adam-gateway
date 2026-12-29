@@ -232,28 +232,7 @@ pub(crate) fn fit_effort(entry: &ModelEntry, request: &mut Value) {
 /// text, since a chat template may refuse a system message that is not the first.
 pub(crate) fn for_responses_upstream(request: &mut Map<String, Value>) {
     crate::responses::drop_reasoning(request);
-    let mut texts: Vec<String> = Vec::new();
-    if let Some(Value::Array(items)) = request.get_mut("input") {
-        items.retain(|item| {
-            let system = item.get("role").and_then(Value::as_str) == Some("developer");
-            if system {
-                texts.extend(
-                    item["content"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .map(|part| text_of(part).to_owned()),
-                );
-            }
-            !system
-        });
-    }
-    if !texts.is_empty() {
-        if let Some(first) = request.get("instructions").and_then(Value::as_str) {
-            texts.insert(0, first.to_owned());
-        }
-        request.insert("instructions".into(), json!(texts.join("\n\n")));
-    }
+    crate::responses::one_system_text(request);
 }
 
 fn flush(role: &str, parts: &mut Vec<Value>, input: &mut Vec<Value>) {

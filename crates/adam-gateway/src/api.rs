@@ -895,6 +895,14 @@ pub(crate) async fn dispatch(
             .map_err(GatewayError::File)?,
         None => crate::input_files::Held::default(),
     };
+    // A Responses server that keeps nothing (llama.cpp) renders one chat template, which can refuse a system message that is not
+    // the first. After the store kept the caller's own items. A person's own provider keeps none here either, but takes them all.
+    if own.is_none()
+        && provider.upstream_wire() == UpstreamWire::Responses
+        && !provider.keeps_responses()
+    {
+        crate::responses::one_system_text(object);
+    }
     // The provider knows the model by its own name.
     object.insert(
         "model".to_owned(),
