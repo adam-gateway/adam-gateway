@@ -245,19 +245,28 @@ fn input_key(prefix: &str, account: &str, id: &str) -> String {
     format!("{}{INPUT_SUFFIX}", key(prefix, account, id))
 }
 
-/// Whether `rest` (a key without `{prefix}{account}:`) is one of this account's own keys: a response of theirs, or one of theirs
-/// in a shared project (`project:{uuid}:{id}`, [`crate::identity::Caller::scope`]). Another account whose id
-/// starts with this one and a colon (`a` and `a:b`) leaves a `:` in the rest, so it is not matched.
+/// Whether `rest` (a key without `{prefix}{account}:`) is one of this account's own keys: a response of theirs, one of theirs
+/// in a shared project (`project:{uuid}:{id}`), or one of theirs that another account pays (`account:{account}:{id}`,
+/// [`crate::identity::Caller::scope`]). Another account whose id starts with this one and a colon (`a` and `a:b`) leaves a `:` in
+/// the rest, so it is not matched.
 fn is_own(rest: &str) -> bool {
     let id = ALL_SUFFIXES
         .iter()
         .find_map(|suffix| rest.strip_suffix(suffix))
         .unwrap_or(rest);
-    let in_project = id
-        .strip_prefix(crate::identity::PROJECT_SCOPE)
-        .and_then(|rest| rest.split_once(':'))
-        .filter(|(project, _)| crate::project::pledge::is_uuid(project));
-    valid_response_id(in_project.map_or(id, |(_, id)| id))
+    let scoped = |scope: &str, holds: fn(&str) -> bool| {
+        id.strip_prefix(scope)
+            .and_then(|rest| rest.rsplit_once(':'))
+            .filter(|(name, _)| holds(name))
+            .map(|(_, id)| id)
+    };
+    let id = scoped(
+        crate::identity::PROJECT_SCOPE,
+        crate::project::pledge::is_uuid,
+    )
+    .or_else(|| scoped(crate::identity::ACCOUNT_SCOPE, crate::identity::usable))
+    .unwrap_or(id);
+    valid_response_id(id)
 }
 
 /// A key of one of a response's sibling values (`suffix` is one of [`ALL_SUFFIXES`]).
@@ -731,5 +740,11 @@ mod tests {
         assert!(is_own("resp_1#input"));
         assert!(!is_own("b:resp_1"));
         assert!(!is_own("b:resp_1#input"));
+        for suffix in ALL_SUFFIXES {
+            assert!(is_own(&format!("account:acc_team:resp_1{suffix}")));
+        }
+        assert!(!is_own("account:resp_1"));
+        assert!(!is_own("account::resp_1"));
+        assert!(!is_own("account:acc_team:b:resp_1#nope"));
     }
 }

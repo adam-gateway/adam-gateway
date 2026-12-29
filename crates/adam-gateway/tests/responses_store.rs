@@ -1116,6 +1116,14 @@ async fn the_memory_store_purges_only_one_accounts_keys() {
         previous: None,
         tools: None,
     };
+    // What the person wrote for an account that pays, and in a shared project, is theirs too.
+    let project = "acc_a:project:0198c0de-0000-7000-8000-000000000001";
+    for scope in ["acc_a:account:acc_team", project] {
+        store.put(scope, "resp_1", &record, &[]).await.unwrap();
+        assert_eq!(store.purge_account("acc_team").await.unwrap(), 0);
+        assert_eq!(store.purge_account("acc_a").await.unwrap(), 2, "{scope}");
+        assert!(store.get(scope, "resp_1").await.unwrap().is_none());
+    }
     for account in ["acc_a", "acc_a:b", "acc_c"] {
         store.put(account, "resp_1", &record, &[]).await.unwrap();
         store.put(account, "resp_2", &record, &[]).await.unwrap();
