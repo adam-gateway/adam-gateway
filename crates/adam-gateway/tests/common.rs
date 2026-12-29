@@ -179,6 +179,10 @@ async fn responses(
             &json!({"error": {"message": "slow down", "type": "rate_limit"}}),
         );
     }
+    // A provider that sends nothing, not even its headers, until the test opens the gate.
+    if model.starts_with("silent") {
+        stub.gate.notified().await;
+    }
     // A llama.cpp server whose model wrote a tool call that never closed its string.
     if model.starts_with("badargs") {
         return json_response(

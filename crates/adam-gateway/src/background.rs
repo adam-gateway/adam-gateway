@@ -413,16 +413,28 @@ enum Ending {
 impl Task {
     async fn run(self, admitted: Admitted) {
         let mut obs = self.gateway.telemetry.begin(&self.headers, Wire::Responses);
-        let dispatched = dispatch(
-            &self.gateway,
-            &self.headers,
-            admitted,
-            Wire::Responses.operation(),
-            true,
-            None,
-            &mut obs,
-        )
-        .await;
+        // A provider may send nothing for minutes, not even its headers: the response beats, and can be cancelled, meanwhile.
+        let dispatched = tokio::select! {
+            ending = self.interrupted() => Err(ending),
+            dispatched = dispatch(
+                &self.gateway,
+                &self.headers,
+                admitted,
+                Wire::Responses.operation(),
+                true,
+                None,
+                &mut obs,
+            ) => Ok(dispatched),
+        };
+        let dispatched = match dispatched {
+            Ok(dispatched) => dispatched,
+            Err(ending) => {
+                // Nothing was counted yet. The spans end as a call its caller left.
+                drop(obs);
+                self.finish(self.final_object(ending), 0).await;
+                return;
+            }
+        };
         match dispatched {
             Err(error) => {
                 let status = error.status().as_u16();
@@ -491,6 +503,48 @@ impl Task {
         )
     }
 
+    /// Beat, and wait until the response must end before its upstream does: a cancel was asked for, or the server is stopping.
+    async fn interrupted(&self) -> Ending {
+        let tick = (self.gateway.background.settings().stale_after / 3)
+            .clamp(Duration::from_millis(10), Duration::from_secs(1));
+        let mut ticker = tokio::time::interval(tick);
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut stopping = self.gateway.background.stopping.subscribe();
+        loop {
+            tokio::select! {
+                // The guard `wait_for` gives is dropped in the block: it never crosses an await.
+                () = async { drop(stopping.wait_for(|stop| *stop).await) } => return Ending::Stopped,
+                _ = ticker.tick() => {
+                    self.beat().await;
+                    if self.cancel_asked().await {
+                        return Ending::Cancelled;
+                    }
+                }
+            }
+        }
+    }
+
+    /// The final object of a response that ended so.
+    fn final_object(&self, ending: Ending) -> Value {
+        let base = self.base.clone();
+        match ending {
+            Ending::Terminal(object) => object,
+            Ending::Cancelled => ended(base, "cancelled", None, ""),
+            Ending::Stopped => ended(
+                base,
+                "failed",
+                Some("server_error"),
+                "The server running this background response stopped before it ended.",
+            ),
+            Ending::Cut => ended(
+                base,
+                "failed",
+                None,
+                "The model provider's answer was cut off.",
+            ),
+        }
+    }
+
     async fn write(&self, object: Value) -> bool {
         let keep = &self.keep;
         // A response that was deleted while it ran stays deleted.
@@ -546,25 +600,14 @@ impl Task {
 
     async fn follow_stream(&self, mut chunks: Box<crate::api::Tapped>) {
         let max_events = self.gateway.background.settings().max_events;
-        let tick = (self.gateway.background.settings().stale_after / 3)
-            .clamp(Duration::from_millis(10), Duration::from_secs(1));
-        let mut ticker = tokio::time::interval(tick);
-        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut interrupted = std::pin::pin!(self.interrupted());
         let mut sse = SseReader::new();
         let mut logged = 0_usize;
         let mut running = false;
         let mut last_check = Instant::now();
-        let mut stopping = self.gateway.background.stopping.subscribe();
         let ending = loop {
             tokio::select! {
-                // The guard `wait_for` gives is dropped in the block: it never crosses an await.
-                () = async { drop(stopping.wait_for(|stop| *stop).await) } => break Ending::Stopped,
-                _ = ticker.tick() => {
-                    self.beat().await;
-                    if self.cancel_asked().await {
-                        break Ending::Cancelled;
-                    }
-                }
+                ending = &mut interrupted => break ending,
                 next = chunks.next() => match next {
                     None => break Ending::Cut,
                     Some(Err(_)) => break Ending::Cut,
@@ -608,31 +651,7 @@ impl Task {
         };
         // The upstream stream ends here, whatever the reason: dropping it meters what the provider counted.
         drop(chunks);
-        match ending {
-            Ending::Terminal(object) => self.finish(object, logged).await,
-            Ending::Cancelled => {
-                let object = ended(self.base.clone(), "cancelled", None, "");
-                self.finish(object, logged).await;
-            }
-            Ending::Stopped => {
-                let object = ended(
-                    self.base.clone(),
-                    "failed",
-                    Some("server_error"),
-                    "The server running this background response stopped before it ended.",
-                );
-                self.finish(object, logged).await;
-            }
-            Ending::Cut => {
-                let object = ended(
-                    self.base.clone(),
-                    "failed",
-                    None,
-                    "The model provider's answer was cut off.",
-                );
-                self.finish(object, logged).await;
-            }
-        }
+        self.finish(self.final_object(ending), logged).await;
     }
 
     /// One event of the upstream: logged (rewritten to this response's id) while the log has room. A terminal event is not

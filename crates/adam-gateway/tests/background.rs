@@ -26,6 +26,7 @@ fn models() -> Vec<ModelEntry> {
         entry("m-json", "json-model", &["text"]),
         entry("m-stream", "stream-model", &["text"]),
         entry("m-fail", "fail-model", &["text"]),
+        entry("m-silent", "silent-model", &["text"]),
     ]
 }
 
@@ -684,6 +685,47 @@ async fn a_task_that_stopped_beating_reads_as_failed_and_is_written_so() {
         read(&harness, "acc_a", "resp_never").await["status"],
         "failed"
     );
+}
+
+/// A gateway whose heartbeats are stale after 300 ms, and a background response whose provider sends nothing yet.
+async fn silent_provider() -> (Harness, String) {
+    let (harness, _) = gateway(Options {
+        background: BackgroundSettings {
+            stale_after: Duration::from_millis(300),
+            drain_on_stop: Duration::from_millis(50),
+            ..BackgroundSettings::default()
+        },
+        ..Options::default()
+    })
+    .await;
+    let queued = create_background(&harness, "acc_a", "m-silent").await;
+    let id = queued["id"].as_str().unwrap().to_owned();
+    (harness, id)
+}
+
+#[tokio::test]
+async fn a_provider_silent_for_longer_than_stale_after_does_not_fail_the_response() {
+    let (harness, id) = silent_provider().await;
+    tokio::time::sleep(Duration::from_millis(900)).await;
+    assert_eq!(read(&harness, "acc_a", &id).await["status"], "queued");
+    harness.stub.gate.notify_one();
+    wait_for(&harness, "acc_a", &id, "completed").await;
+}
+
+#[tokio::test]
+async fn a_cancel_and_a_stop_reach_a_response_whose_provider_is_still_silent() {
+    let (harness, id) = silent_provider().await;
+    let body: Value = cancel(&harness, "acc_a", &id).await.json().await.unwrap();
+    assert_eq!(body["status"], "cancelled");
+    let log = replay(&harness, "acc_a", &id, "").await;
+    assert_eq!(log.last().unwrap().0, "response.incomplete");
+
+    let (harness, id) = silent_provider().await;
+    assert_eq!(harness.gateway.background.stop().await, 1);
+    assert_eq!(harness.gateway.background.running(), 0);
+    let body = read(&harness, "acc_a", &id).await;
+    assert_eq!(body["status"], "failed");
+    assert_eq!(body["error"]["code"], "server_error");
 }
 
 #[tokio::test]
