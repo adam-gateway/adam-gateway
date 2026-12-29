@@ -308,6 +308,29 @@ pub(crate) fn one_system_text(request: &mut Map<String, Value>) {
     request.insert("instructions".to_owned(), json!(texts.join("\n\n")));
 }
 
+/// Put the text of each `reasoning` item of the request's `input` in its `content`, the only place llama.cpp reads it (it refuses
+/// an item without one). An item that has it there stays as it is; one with no readable text (encrypted, say) is taken out.
+pub(crate) fn reasoning_in_content(request: &mut Map<String, Value>) {
+    let Some(Value::Array(items)) = request.get_mut("input") else {
+        return;
+    };
+    items.retain_mut(|item| {
+        if item.get("type").and_then(Value::as_str) != Some("reasoning")
+            || item
+                .pointer("/content/0/text")
+                .is_some_and(Value::is_string)
+        {
+            return true;
+        }
+        let text = crate::chat::reasoning_item_text(item);
+        if text.is_empty() {
+            return false;
+        }
+        item["content"] = json!([{"type": "reasoning_text", "text": text}]);
+        true
+    });
+}
+
 /// The texts of a `system` or `developer` message; `None` for any other item, and for one that holds more than text.
 fn system_text(item: &Value) -> Option<Vec<String>> {
     if !matches!(
