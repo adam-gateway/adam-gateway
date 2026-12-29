@@ -9,6 +9,9 @@
 //!   2026-12-05*, the same reference and the "Reasoning Models" guide.
 //! - `stream_options.include_usage` is accepted and defaults to true. *Verified 2026-12-05*, the same reference
 //!   (`StreamOptions`). The adapter sends it anyway, so the usage does not depend on the default.
+//! - `stream_options.continuous_usage_stats` (default false) adds the usage so far to every chunk. *Verified 2026-12-29*,
+//!   DeepInfra's OpenAPI schema (`StreamOptions`). It is what meters an answer the caller leaves. That each count is for the
+//!   whole answer so far, as in vLLM's option of the same name, is *unverified*.
 //! - The usage comes on the last chunk before `[DONE]`, the one with the `finish_reason`. *Verified 2026-12-05*, the
 //!   "Streaming" guide. A separate usage chunk with no choice is read too.
 //! - `usage.prompt_tokens_details.cached_tokens` and `cache_write_tokens`, both part of `prompt_tokens`. *Verified
@@ -50,7 +53,10 @@ impl ChatAdapter for DeepInfra {
 
     fn request(&self, body: &Map<String, Value>) -> Result<Value, Unsupported> {
         let mut out = base_chat_request_replaying_reasoning(body, "reasoning_content")?;
-        out.insert("stream_options".into(), json!({"include_usage": true}));
+        out.insert(
+            "stream_options".into(),
+            json!({"include_usage": true, "continuous_usage_stats": true}),
+        );
         if let Some(limit) = max_output_tokens(body) {
             out.insert("max_tokens".into(), limit);
         }
@@ -58,6 +64,10 @@ impl ChatAdapter for DeepInfra {
             out.insert("reasoning_effort".into(), json!(effort));
         }
         Ok(Value::Object(out))
+    }
+
+    fn counts_as_it_goes(&self) -> bool {
+        true
     }
 
     fn delta_text(&self, delta: &Value, events: &mut Vec<Event>) {
@@ -87,7 +97,10 @@ mod tests {
         let request = DeepInfra.request(body.as_object().unwrap()).unwrap();
         assert_eq!(request["max_tokens"], 9);
         assert_eq!(request["reasoning_effort"], "max");
-        assert_eq!(request["stream_options"], json!({"include_usage": true}));
+        assert_eq!(
+            request["stream_options"],
+            json!({"include_usage": true, "continuous_usage_stats": true})
+        );
         assert!(
             request.get("reasoning").is_none() && request.get("max_completion_tokens").is_none()
         );

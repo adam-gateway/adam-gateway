@@ -638,6 +638,12 @@ pub trait ChatAdapter: Clone + Send + Sync + 'static {
         Usage::from_chat(usage)
     }
 
+    /// Whether the provider counts while it generates, each count for the whole answer so far. Such a count is told as
+    /// [`Event::Progress`], so an answer the caller leaves is metered (ADR-0058, decision 6).
+    fn counts_as_it_goes(&self) -> bool {
+        false
+    }
+
     /// Whether a chunk reports that the answer failed after the `200` (a top-level `error` object).
     fn failed(&self, chunk: &Value) -> bool {
         chunk.get("error").is_some_and(Value::is_object)
@@ -884,6 +890,9 @@ impl<A: ChatAdapter> ChatDecoder<A> {
             .and_then(|u| self.adapter.usage(u))
         {
             self.usage = Some(usage);
+            if self.adapter.counts_as_it_goes() {
+                events.push(Event::Progress { usage });
+            }
         }
         if let Some(delta) = first_choice(&chunk).and_then(|c| c.get("delta")) {
             self.adapter.delta_text(delta, &mut events);
