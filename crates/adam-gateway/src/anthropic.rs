@@ -12,7 +12,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
-use crate::chat::{Unsupported, narrow_to_allowed_tools};
+use crate::chat::{Unsupported, is_content, narrow_to_allowed_tools};
 use crate::event::{Ending, Event, WireDecoder};
 use crate::tokens::{ResponseMeta, Usage};
 
@@ -195,10 +195,14 @@ pub fn to_messages_request(
                         );
                     }
                     "function_call_output" => {
+                        // Content parts go as blocks: an image sent as text would be read, and paid for, as base64.
                         let output = match item.get("output") {
-                            Some(Value::String(text)) => text.clone(),
-                            Some(other) => other.to_string(),
-                            None => String::new(),
+                            Some(Value::Array(parts)) if is_content(parts) => {
+                                Value::Array(blocks("user", &Value::Array(parts.clone()))?)
+                            }
+                            Some(Value::String(text)) => json!(text),
+                            Some(other) => json!(other.to_string()),
+                            None => json!(""),
                         };
                         push_turn(
                             &mut messages,
@@ -755,6 +759,40 @@ mod tests {
         let plain =
             to_messages_request(body.as_object().unwrap(), &AnthropicSettings::default()).unwrap();
         assert!(plain.get("thinking").is_none());
+    }
+
+    /// A tool that answers with a picture: a list of content parts goes as Messages blocks, never as the text of its JSON, which the
+    /// model would read as base64 and the person would pay for. A tool's own JSON stays text.
+    #[test]
+    fn a_tools_picture_goes_as_an_image_block_and_its_own_json_as_text() {
+        let request = |output: Value| {
+            let body = json!({"model": "m", "input": [
+                {"type": "function_call", "call_id": "c1", "name": "look", "arguments": "{}"},
+                {"type": "function_call_output", "call_id": "c1", "output": output},
+            ]});
+            to_messages_request(body.as_object().unwrap(), &AnthropicSettings::default())
+                .map(|r| r["messages"][1]["content"][0].clone())
+        };
+        assert_eq!(
+            request(json!([
+                {"type": "input_text", "text": "a cat"},
+                {"type": "input_image", "image_url": "data:image/png;base64,QUJD"},
+            ])),
+            Ok(
+                json!({"type": "tool_result", "tool_use_id": "c1", "content": [
+                    {"type": "text", "text": "a cat"},
+                    {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "QUJD"}},
+                ]})
+            )
+        );
+        for (own, text) in [
+            (json!([1, 2]), "[1,2]"),
+            (json!([]), "[]"),
+            (json!("sunny"), "sunny"),
+        ] {
+            assert_eq!(request(own).unwrap()["content"], json!(text));
+        }
+        assert!(request(json!([{"type": "input_file", "file_id": "f"}])).is_err());
     }
 
     #[test]
