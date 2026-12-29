@@ -1666,6 +1666,24 @@ mod tests {
         );
     }
 
+    /// A model fills a tool's fields, and those of a structured answer, in the order the schema names them. A caller
+    /// who asks for `reasoning` before `answer`, or for the `old` text before the `new`, relies on it.
+    #[test]
+    fn a_schema_s_fields_reach_the_model_in_the_caller_s_order() {
+        let body: Value = serde_json::from_str(
+            r#"{"model": "m", "input": "go",
+                "tools": [{"type": "function", "name": "edit", "parameters": {"type": "object", "properties": {
+                    "path": {"type": "string"}, "old": {"type": "string"}, "new": {"type": "string"}}}}],
+                "text": {"format": {"type": "json_schema", "name": "verdict", "schema": {"type": "object", "properties": {
+                    "reasoning": {"type": "string"}, "answer": {"type": "string"}}}}}}"#,
+        )
+        .unwrap();
+        let sent = Value::Object(base_chat_request(body.as_object().unwrap()).unwrap()).to_string();
+        let at = |field: &str| sent.find(&format!("\"{field}\":{{")).unwrap();
+        assert!(at("path") < at("old") && at("old") < at("new"), "{sent}");
+        assert!(at("reasoning") < at("answer"), "{sent}");
+    }
+
     #[test]
     fn a_namespace_s_tools_go_as_functions_and_a_call_comes_back_with_its_namespace() {
         let long = "x".repeat(80);

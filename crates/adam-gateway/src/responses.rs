@@ -253,7 +253,7 @@ pub(crate) async fn continue_from(
     // out for a provider that cannot take them back.
     for item in &mut history {
         if let Value::Object(object) = item {
-            object.remove("id");
+            object.shift_remove("id");
         }
     }
     match request.remove("input") {

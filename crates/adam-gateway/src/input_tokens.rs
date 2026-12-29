@@ -233,7 +233,7 @@ pub fn count_local(
     if let Some(tools) = body.get("tools").and_then(Value::as_array) {
         total += tools
             .iter()
-            .map(|tool| text(&tool.to_string()))
+            .map(|tool| text(&crate::sorted(tool.clone()).to_string()))
             .sum::<u64>();
     }
     if let Some(format) = body
@@ -241,7 +241,7 @@ pub fn count_local(
         .and_then(|t| t.get("format"))
         .filter(|f| f.get("type").and_then(Value::as_str) == Some("json_schema"))
     {
-        total += text(&format.to_string());
+        total += text(&crate::sorted(format.clone()).to_string());
     }
     Ok(total)
 }

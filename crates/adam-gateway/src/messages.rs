@@ -1310,8 +1310,10 @@ async fn list_models(
     let data: Vec<Value> = models[start..end].iter().map(|m| model_info(m)).collect();
     let first = data.first().map(|m| m["id"].clone()).unwrap_or(Value::Null);
     let last = data.last().map(|m| m["id"].clone()).unwrap_or(Value::Null);
-    Json(json!({"data": data, "has_more": has_more, "first_id": first, "last_id": last}))
-        .into_response()
+    Json(crate::sorted(
+        json!({"data": data, "has_more": has_more, "first_id": first, "last_id": last}),
+    ))
+    .into_response()
 }
 
 /// `GET /anthropic/v1/models/{id}`.
@@ -1325,7 +1327,7 @@ async fn get_model(
         return error.into_response();
     }
     match gateway.catalogue.model(caller.as_ref(), &id).await {
-        Some(model) => Json(model_info(&model)).into_response(),
+        Some(model) => Json(crate::sorted(model_info(&model))).into_response(),
         None => not_found(&id),
     }
 }
