@@ -1,5 +1,17 @@
 # Changelog
 
+## [6.21.1](https://github.com/vaam-apps/adam-gateway/compare/adam-gateway-v6.21.0...adam-gateway-v6.21.1) (2026-12-29)
+
+
+### Bug Fixes
+
+* **anthropic:** send a tool's picture as an image, not as text ([#191](https://github.com/vaam-apps/adam-gateway/issues/191)) ([df0caf9](https://github.com/vaam-apps/adam-gateway/commit/df0caf99d98a6725997c8c51847afe5c70a1f777))
+* **chat:** send an agent's words and its tool calls as one message ([#190](https://github.com/vaam-apps/adam-gateway/issues/190)) ([5fbeafd](https://github.com/vaam-apps/adam-gateway/commit/5fbeafd4827033df3b0d4bff3ef4684ab6416580))
+* **gateway:** a background response beats while its provider is still silent ([#188](https://github.com/vaam-apps/adam-gateway/issues/188)) ([17b2644](https://github.com/vaam-apps/adam-gateway/commit/17b26445a8ad5d1582a9cb49bbaf4c2bd3da0647))
+* **gateway:** erasing an account takes what the person wrote for a paying account ([#189](https://github.com/vaam-apps/adam-gateway/issues/189)) ([800011e](https://github.com/vaam-apps/adam-gateway/commit/800011e1f17b8791b5cb4bd1082c5e2a0541dd96))
+* **gateway:** keep a live dictation block's debit in the outbox ([#186](https://github.com/vaam-apps/adam-gateway/issues/186)) ([baefaa4](https://github.com/vaam-apps/adam-gateway/commit/baefaa457205a1c0d62654c44b7f14a1a3b1b35d))
+* write the end of a background response again when the store misses it ([#192](https://github.com/vaam-apps/adam-gateway/issues/192)) ([d8bf578](https://github.com/vaam-apps/adam-gateway/commit/d8bf57805b7cf674ff337590666346fd0a882f45))
+
 ## [6.21.0](https://github.com/vaam-apps/adam-gateway/compare/adam-gateway-v6.20.0...adam-gateway-v6.21.0) (2026-12-28)
 
 
