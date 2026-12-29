@@ -967,3 +967,31 @@ async fn an_answer_is_kept_when_the_store_misses_its_first_writes() {
     let log = replay(&harness, "acc_a", id, "").await;
     assert_eq!(log.last().unwrap().0, "response.completed");
 }
+
+/// The same for a plain create: the caller has the answer, and its next turn names it as `previous_response_id`.
+#[tokio::test]
+async fn a_plain_answer_is_kept_when_the_store_misses_its_first_writes() {
+    let store = Arc::new(Hiccup {
+        inner: MemoryResponseStore::new(DEFAULT_RETENTION),
+        refusals: AtomicUsize::new(2),
+    });
+    let harness = start(Options {
+        responses: Some(store.clone()),
+        models: Some(models()),
+        ..Options::default()
+    })
+    .await;
+    let created = create_raw(&harness, r#"{"model":"m-json","input":"hi"}"#).await;
+    assert_eq!(created.status(), 200);
+    let id = created.json::<Value>().await.unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    for _ in 0..200 {
+        if store.get("acc_a", &id).await.unwrap().is_some() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("the answer was never stored");
+}
