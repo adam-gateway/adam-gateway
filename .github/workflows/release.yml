@@ -131,6 +131,8 @@ jobs:
           context: .
           platforms: linux/amd64
           push: true
+          # The list of components (SBOM), stored in the image's index, so the signature below covers it.
+          sbom: true
           tags: |
             ${{ env.IMAGE }}:${{ env.VERSION }}
             ${{ env.IMAGE }}:${{ steps.version.outputs.minor }}
