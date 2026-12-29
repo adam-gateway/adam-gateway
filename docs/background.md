@@ -22,7 +22,8 @@ reads it, follows it as a stream, or cancels it. It needs `responses.store`. Wit
   tokens used so far are metered, and writes `failed` with `error.code` `server_error` at once. Then the debits are flushed, and
   what is left goes to the debit outbox, for up to 5 seconds more. Keep `drainOnStop` plus `budget.debit.flushSecs` plus 5 seconds
   under the pod's termination grace period (30 seconds unless the chart sets one).
-- **A task that died.** The task writes a heartbeat every second. A reader that finds a heartbeat older than
+- **A task that died.** The task writes a heartbeat every second. It also does so, and looks at the cancel flag, while
+  the provider has sent nothing yet, which can last minutes. A reader that finds a heartbeat older than
   `responses.background.staleAfter` sees the response as `failed` with `error.code` `server_error`, and writes that state, so the answer
   does not change after that.
 - **Capacity.** `responses.background.maxRunning` bounds the tasks of one replica. Above it, a create is `429` `background_capacity`.
