@@ -1,5 +1,12 @@
 # Changelog
 
+## [6.22.0](https://github.com/vaam-apps/adam-gateway/compare/adam-gateway-v6.21.5...adam-gateway-v6.22.0) (2026-12-29)
+
+
+### Features
+
+* **key-pledges:** the orchestrator can ask whether a statement still holds ([#205](https://github.com/vaam-apps/adam-gateway/issues/205)) ([1c5ff3e](https://github.com/vaam-apps/adam-gateway/commit/1c5ff3ef393fa23226efeec9b55bdcc9ba3d9024))
+
 ## [6.21.5](https://github.com/vaam-apps/adam-gateway/compare/adam-gateway-v6.21.4...adam-gateway-v6.21.5) (2026-12-29)
 
 
