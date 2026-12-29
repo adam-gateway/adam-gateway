@@ -6,6 +6,6 @@
   "engines": { "node": ">=22" },
   "dependencies": {
     "openai": "7.68.0",
-    "ws": "8.21.0"
+    "ws": "8.23.0"
   }
 }
