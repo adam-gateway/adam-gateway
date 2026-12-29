@@ -44,7 +44,8 @@
   answer. Unpacked, a body may be 32 MiB, and past 1 MiB at most 100 times its packed size; more is `413` `request_too_large`.
   A damaged body is `400`. A signed call takes no encoding (ADR-AG-0011).
 - **Purge an account.** `adam-gateway --config FILE purge-account ACCOUNT_ID` deletes every key under the account's prefix (`SCAN`,
-  every primary on a cluster) and prints how many went. It needs a Redis store.
+  every primary on a cluster) and prints how many went. What the person wrote in a shared project, or for an account that pays, goes with
+  it. It needs a Redis store.
   A service that deletes accounts asks for the same with `DELETE /internal/accounts/{account}`, which `accountErase` turns on: a
   listener of its own (`internal: { host, port }`, default port 3014) that the edge must never reach, and `token: { file }`, the
   bearer token of the caller, at least 32 characters. Only `202` means erased. `401` is a missing or wrong token, `400` an id no
