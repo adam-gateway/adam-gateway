@@ -12,7 +12,8 @@
 - **What is kept.** On `POST /responses`, when `store` is not `false`: the final `Response` object as the caller got it (from a JSON
   answer, or the terminal event of the stream, SSE or compact), the input items (a string `input` is one user message; an item with no
   `id` gets `msg_…`), `instructions`, the model id, the provider id and the provider's model name. The write runs after the answer ends, from its own task. A
-  store that fails is a warning and a metric, never a failed call. No provider key and no request header is stored.
+  store that does not take it is asked three more times within two seconds; each miss counts in the metric, the last one is a warning, and
+  the call never fails. No provider key and no request header is stored.
 - **Ids.** A Responses upstream's answer keeps its own id. A translated answer (Chat Completions, Anthropic, Gemini) gets
   `resp_` and a simple UUID from the gateway, never the provider's id. The header of a compact stream carries the same id. It also repeats the create's settings (`instructions`,
   `tools`, `tool_choice`, `temperature`, `metadata` and the rest) with OpenAI's defaults for those the create left out, and `null`

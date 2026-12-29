@@ -66,8 +66,8 @@ pub const DEFAULT_DRAIN_ON_STOP: Duration = Duration::from_secs(5);
 /// After the drain, how long a stop waits for the stopped tasks to write `failed`.
 const STOP_WAIT: Duration = Duration::from_secs(3);
 
-/// The waits before the end of a response is written again to a store that did not take it. Together below [`STOP_WAIT`].
-const WRITE_AGAIN: [Duration; 3] = [
+/// The waits before a finished response is written again to a store that did not take it. Together below [`STOP_WAIT`].
+pub(crate) const WRITE_AGAIN: [Duration; 3] = [
     Duration::from_millis(100),
     Duration::from_millis(400),
     Duration::from_millis(1500),

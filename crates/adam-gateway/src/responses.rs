@@ -97,16 +97,22 @@ impl Keep {
             previous: self.previous,
             tools,
         };
-        if self
+        // The caller's next turn may name this answer, so a store that misses the write is asked again.
+        let mut waits = crate::background::WRITE_AGAIN.into_iter();
+        while self
             .store
             .put(&self.account, &id, &record, &self.input_items)
             .await
             .is_err()
         {
             self.telemetry.response_store_failure("put");
-            tracing::warn!(
-                "a response was not stored: the response store did not answer (the caller's answer was not affected)"
-            );
+            let Some(wait) = waits.next() else {
+                tracing::warn!(
+                    "a response was not stored: the response store did not answer (the caller's answer was not affected)"
+                );
+                return;
+            };
+            tokio::time::sleep(wait).await;
         }
     }
 }
