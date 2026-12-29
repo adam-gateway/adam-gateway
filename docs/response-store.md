@@ -39,6 +39,8 @@
 - **One system text.** A Responses provider with `keepsResponses: false` gets every `system` and `developer` message in
   `instructions`, in order, on every create and on the summarising call of `compact`: a chat template can refuse a system message that is not the first. What the store keeps
   is what the caller sent. A provider that keeps its responses gets every message in its place.
+- **Reasoning.** The same provider gets the text of each `reasoning` item in `content`, taken from its `summary` when `content` has none:
+  llama.cpp refuses the item otherwise. An item with no readable text is left out.
 - **`"tools": "previous"`.** A create that continues a stored response may send this word instead of the list (ADR-AG-0015): the
   gateway puts the tools of that response in its place, on every upstream. A stored response without tools is `404`
   `previous_tools_not_found`, and the word without `previous_response_id` is `400`. A create that leaves `tools` out has none, as

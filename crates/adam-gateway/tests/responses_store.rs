@@ -914,6 +914,40 @@ async fn a_responses_provider_that_keeps_no_response_gets_one_system_text() {
     assert_eq!(roles(bodies[2]), ["user", "user"]);
 }
 
+/// llama.cpp refuses a `reasoning` item without a text in `content`, and the gateway's own translated answers (DeepSeek, say)
+/// have the text in `summary`: a caller that goes on with another model sends such an item. One with no text at all is left out.
+#[tokio::test]
+async fn a_responses_provider_that_keeps_no_response_gets_the_text_of_a_reasoning_item_in_its_content()
+ {
+    let (harness, _) = gateway(Options {
+        keeps_responses: false,
+        ..Options::default()
+    })
+    .await;
+    let own = json!({"type": "reasoning", "summary": [], "content": [{"type": "reasoning_text", "text": "its own"}]});
+    let answer = create(
+        &harness,
+        "acc_a",
+        &json!({"model": "m-json", "input": [
+            {"role": "user", "content": "hi"},
+            {"type": "reasoning", "summary": [{"type": "summary_text", "text": "greet"}, {"type": "summary_text", "text": " back"}]},
+            {"role": "assistant", "content": "hello"},
+            {"type": "reasoning", "summary": [], "content": null, "encrypted_content": "c2VjcmV0"},
+            own,
+            {"role": "user", "content": "again"}]}),
+    )
+    .await;
+    assert_eq!(answer.status(), 200);
+    let seen = harness.stub.seen.lock().await;
+    let input = seen.last().unwrap().body["input"].as_array().unwrap();
+    assert_eq!(input.len(), 5, "{input:?}");
+    assert_eq!(
+        input[1]["content"],
+        json!([{"type": "reasoning_text", "text": "greet back"}])
+    );
+    assert_eq!(input[3], own);
+}
+
 /// A provider that keeps its responses reads the roles itself: nothing of the input moves.
 #[tokio::test]
 async fn a_responses_provider_that_keeps_its_responses_gets_every_message_in_its_place() {

@@ -223,7 +223,7 @@ fn flush_tool_images(images: &mut Vec<Value>, messages: &mut Vec<Value>) {
 }
 
 /// The text of a Responses `reasoning` item: its summary parts, else its content parts, joined.
-fn reasoning_item_text(item: &Value) -> String {
+pub(crate) fn reasoning_item_text(item: &Value) -> String {
     ["summary", "content"]
         .iter()
         .find_map(|key| {
