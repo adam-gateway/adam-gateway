@@ -12,10 +12,14 @@ use adam_gateway::own_keys::directory::{DirEntry, KeyState, OwnKeyDirectory, Red
 use adam_gateway::own_keys::name::OwnModel;
 use adam_gateway::redis_store::RedisStore;
 
+/// A prefix of its own, so a run never meets another's keys. The counter keeps two tests of one process apart even when
+/// they read the clock at the same instant.
 fn prefix() -> String {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     format!(
-        "gwtest-ownkeys-{}-{}:",
+        "gwtest-ownkeys-{}-{}-{}:",
         std::process::id(),
+        NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()

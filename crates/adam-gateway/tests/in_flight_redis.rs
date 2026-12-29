@@ -20,10 +20,14 @@ use serde_json::json;
 
 const NOW: i64 = 1_900_000_050;
 
+/// A prefix of its own, so a run never meets another's keys. The counter keeps two tests of one process apart even when
+/// they read the clock at the same instant.
 fn prefix() -> String {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     format!(
-        "gwtest-inflight-{}-{}:",
+        "gwtest-inflight-{}-{}-{}:",
         std::process::id(),
+        NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
