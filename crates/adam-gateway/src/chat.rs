@@ -459,13 +459,16 @@ fn chat_request(
                                 "arguments": item.get("arguments").cloned().unwrap_or_else(|| json!("{}")),
                             }
                         });
-                        // Consecutive calls are one assistant turn.
+                        // A turn's text and its calls are one assistant message, as the model wrote them. A call the model
+                        // reasoned about after the text is a step of its own, with that reasoning on it.
                         if let Some(last) = messages.last_mut()
                             && last["role"] == "assistant"
-                            && let Some(calls) =
-                                last.get_mut("tool_calls").and_then(Value::as_array_mut)
+                            && (last.get("tool_calls").is_some() || pending.is_empty())
                         {
-                            calls.push(call);
+                            match last.get_mut("tool_calls").and_then(Value::as_array_mut) {
+                                Some(calls) => calls.push(call),
+                                None => last["tool_calls"] = json!([call]),
+                            }
                             give_reasoning(last, &mut pending);
                         } else {
                             let mut message =
@@ -1474,6 +1477,46 @@ mod tests {
         }
         events.extend(decoder.finish());
         events
+    }
+
+    /// An agent says a word and calls a tool: one answer of the model, so one assistant message with its reasoning. As two
+    /// messages, the second has no reasoning, and a DeepSeek model refuses a request with `tools` for that.
+    #[test]
+    fn text_and_the_calls_after_it_are_one_assistant_message() {
+        let body = json!({"model": "m", "input": [
+            {"role": "user", "content": "weather?"},
+            {"type": "reasoning", "summary": [{"type": "summary_text", "text": "look it up"}]},
+            {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "Let me look."}]},
+            {"type": "function_call", "call_id": "c1", "name": "a", "arguments": "{}"},
+            {"type": "function_call", "call_id": "c2", "name": "b", "arguments": "{}"},
+            {"type": "function_call_output", "call_id": "c1", "output": "1"},
+            {"type": "function_call_output", "call_id": "c2", "output": "2"},
+            {"type": "function_call", "call_id": "c3", "name": "a", "arguments": "{}"},
+            {"type": "function_call_output", "call_id": "c3", "output": "3"},
+        ]});
+        let call = |id: &str, name: &str| json!({"id": id, "type": "function", "function": {"name": name, "arguments": "{}"}});
+        let expected = |spoken: Value| {
+            json!([
+                {"role": "user", "content": "weather?"},
+                spoken,
+                {"role": "tool", "tool_call_id": "c1", "content": "1"},
+                {"role": "tool", "tool_call_id": "c2", "content": "2"},
+                {"role": "assistant", "content": null, "tool_calls": [call("c3", "a")]},
+                {"role": "tool", "tool_call_id": "c3", "content": "3"},
+            ])
+        };
+        let plain = json!({"role": "assistant", "content": "Let me look.", "tool_calls": [call("c1", "a"), call("c2", "b")]});
+        let mut reasoned = plain.clone();
+        reasoned["reasoning_content"] = json!("look it up");
+        let body = body.as_object().unwrap();
+        assert_eq!(
+            base_chat_request(body).unwrap()["messages"],
+            expected(plain)
+        );
+        assert_eq!(
+            base_chat_request_replaying_reasoning(body, "reasoning_content").unwrap()["messages"],
+            expected(reasoned)
+        );
     }
 
     #[test]
