@@ -44,7 +44,9 @@ use crate::error::GatewayError;
 use crate::responses::{Keep, reader};
 use crate::signed_agents::SignedCall;
 use crate::sse::SseReader;
-use crate::store::{Marker, ResponseStore, StoredResponse, new_response_id, valid_response_id};
+use crate::store::{
+    Marker, ResponseStore, StoreError, StoredResponse, new_response_id, valid_response_id,
+};
 use crate::telemetry::{CallObs, Outcome};
 use crate::tokens::ResponseMeta;
 use crate::wire::Wire;
@@ -63,6 +65,13 @@ pub const DEFAULT_DRAIN_ON_STOP: Duration = Duration::from_secs(5);
 
 /// After the drain, how long a stop waits for the stopped tasks to write `failed`.
 const STOP_WAIT: Duration = Duration::from_secs(3);
+
+/// The waits before the end of a response is written again to a store that did not take it. Together below [`STOP_WAIT`].
+const WRITE_AGAIN: [Duration; 3] = [
+    Duration::from_millis(100),
+    Duration::from_millis(400),
+    Duration::from_millis(1500),
+];
 
 /// Past `maxEvents`, how many more events that are not deltas the log keeps (each output item has five or so).
 pub const EVENTS_PAST_THE_CAP: usize = 1000;
@@ -545,15 +554,16 @@ impl Task {
         }
     }
 
-    async fn write(&self, object: Value) -> bool {
+    /// Write `object` as the response's record. Whether it is there: a response that was deleted is not written again.
+    async fn write(&self, object: Value) -> Result<bool, StoreError> {
         let keep = &self.keep;
         // A response that was deleted while it ran stays deleted.
         match keep.store.get(&keep.account, &self.id).await {
             Ok(Some(_)) => {}
-            Ok(None) => return false,
-            Err(_) => {
+            Ok(None) => return Ok(false),
+            Err(error) => {
                 keep.telemetry.response_store_failure("get");
-                return false;
+                return Err(error);
             }
         }
         let tools = keep.tools_beside(&object);
@@ -567,16 +577,11 @@ impl Task {
             previous: keep.previous.clone(),
             tools,
         };
-        if keep
-            .store
+        keep.store
             .put(&keep.account, &self.id, &record, &keep.input_items)
             .await
-            .is_err()
-        {
-            keep.telemetry.response_store_failure("put");
-            return false;
-        }
-        true
+            .inspect_err(|_| keep.telemetry.response_store_failure("put"))?;
+        Ok(true)
     }
 
     async fn log(&self, event: &Value) {
@@ -592,8 +597,24 @@ impl Task {
     }
 
     /// Write the final object, then its terminal event: a follower that sees the event finds the object in its place.
+    /// The answer exists only here and the call was charged, so a store that misses a write is asked again ([`WRITE_AGAIN`]).
     async fn finish(&self, object: Value, logged: usize) {
-        if self.write(object.clone()).await {
+        let mut waits = WRITE_AGAIN.into_iter();
+        let written = loop {
+            match self.write(object.clone()).await {
+                Ok(written) => break written,
+                Err(_) => match waits.next() {
+                    Some(wait) => tokio::time::sleep(wait).await,
+                    None => {
+                        tracing::error!(
+                            "the end of a background response could not be stored: its answer is lost"
+                        );
+                        break false;
+                    }
+                },
+            }
+        };
+        if written {
             self.log(&terminal_event(&object, logged)).await;
         }
     }
@@ -677,7 +698,8 @@ impl Task {
             *running = true;
             let mut object = self.base.clone();
             object["status"] = json!("in_progress");
-            self.write(object).await;
+            // A miss is counted there; the end of the response writes the record again.
+            let _ = self.write(object).await;
         }
         if *logged < max_events
             || (!kind.ends_with(".delta")

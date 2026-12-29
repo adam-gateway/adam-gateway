@@ -7,6 +7,7 @@
 mod common;
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use adam_gateway::anthropic::AnthropicSettings;
@@ -14,7 +15,7 @@ use adam_gateway::background::BackgroundSettings;
 use adam_gateway::catalogue::ModelEntry;
 use adam_gateway::chat::ChatFlavour;
 use adam_gateway::store::{
-    DEFAULT_RETENTION, Marker, MemoryResponseStore, ResponseStore, StoredResponse,
+    DEFAULT_RETENTION, Marker, MemoryResponseStore, ResponseStore, StoreError, StoredResponse,
 };
 use common::{Harness, Options, entry, start};
 use serde_json::{Value, json};
@@ -869,4 +870,100 @@ async fn background_that_is_not_a_boolean_is_refused_before_any_call() {
         assert_eq!(create_raw(&harness, &body).await.status(), 200, "{body}");
     }
     assert_eq!(harness.stub.seen.lock().await.len(), 2);
+}
+
+/// A memory store that does not take a finished response the first `refusals` times.
+struct Hiccup {
+    inner: MemoryResponseStore,
+    refusals: AtomicUsize,
+}
+
+#[async_trait::async_trait]
+impl ResponseStore for Hiccup {
+    async fn put(
+        &self,
+        account: &str,
+        id: &str,
+        record: &StoredResponse,
+        input_items: &[Value],
+    ) -> Result<(), StoreError> {
+        let refused = record.response["status"] == "completed"
+            && self
+                .refusals
+                .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| n.checked_sub(1))
+                .is_ok();
+        if refused {
+            return Err(StoreError);
+        }
+        self.inner.put(account, id, record, input_items).await
+    }
+
+    async fn get(&self, account: &str, id: &str) -> Result<Option<StoredResponse>, StoreError> {
+        self.inner.get(account, id).await
+    }
+
+    async fn input_items(&self, account: &str, id: &str) -> Result<Option<Vec<Value>>, StoreError> {
+        self.inner.input_items(account, id).await
+    }
+
+    async fn delete(&self, account: &str, id: &str) -> Result<bool, StoreError> {
+        self.inner.delete(account, id).await
+    }
+
+    async fn append_event(&self, account: &str, id: &str, data: &str) -> Result<(), StoreError> {
+        self.inner.append_event(account, id, data).await
+    }
+
+    async fn events(
+        &self,
+        account: &str,
+        id: &str,
+        from: usize,
+        limit: usize,
+    ) -> Result<Vec<String>, StoreError> {
+        self.inner.events(account, id, from, limit).await
+    }
+
+    async fn set_marker(
+        &self,
+        account: &str,
+        id: &str,
+        marker: Marker,
+        value: u64,
+    ) -> Result<(), StoreError> {
+        self.inner.set_marker(account, id, marker, value).await
+    }
+
+    async fn marker(
+        &self,
+        account: &str,
+        id: &str,
+        marker: Marker,
+    ) -> Result<Option<u64>, StoreError> {
+        self.inner.marker(account, id, marker).await
+    }
+
+    async fn purge_account(&self, account: &str) -> Result<u64, StoreError> {
+        self.inner.purge_account(account).await
+    }
+}
+
+#[tokio::test]
+async fn an_answer_is_kept_when_the_store_misses_its_first_writes() {
+    let store = Arc::new(Hiccup {
+        inner: MemoryResponseStore::new(DEFAULT_RETENTION),
+        refusals: AtomicUsize::new(2),
+    });
+    let harness = start(Options {
+        responses: Some(store.clone()),
+        models: Some(models()),
+        ..Options::default()
+    })
+    .await;
+    let created = create_background(&harness, "acc_a", "m-json").await;
+    let id = created["id"].as_str().unwrap();
+    wait_for(&harness, "acc_a", id, "completed").await;
+    assert_eq!(store.refusals.load(Ordering::Acquire), 0);
+    let log = replay(&harness, "acc_a", id, "").await;
+    assert_eq!(log.last().unwrap().0, "response.completed");
 }
