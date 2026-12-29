@@ -129,6 +129,10 @@ is `{class, message}`, as for the [own keys](own-keys.md#the-internal-api).
 | Route | Body | Answers |
 | --- | --- | --- |
 | `PUT /internal/keys/{key}/pledge` | `{statement, ownerSubject}` | `204`, `400 bad_request`, `422 pledge_refused`, `409 stale_revision`, `503 ledger_unavailable` |
+| `POST /internal/keys/{key}/pledge/check` | `{statement}` | `204`, `400 bad_request`, `422 pledge_refused`, `503 ledger_unavailable` |
+
+The check says whether a call that carried the statement now would be refused for it. It sees a denial and a newer statement.
+A used-up limit and a device certificate that ran out are still `204`. The end is in the statement: the caller reads it there.
 
 ## Settings
 

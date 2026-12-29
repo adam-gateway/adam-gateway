@@ -624,6 +624,45 @@ async fn a_statement_sent_ahead_is_checked_and_holds_after_the_certificate_ended
 }
 
 #[tokio::test]
+async fn the_orchestrator_learns_whether_a_statement_still_holds() {
+    let device = format!("deny:{{{PERSON}}}:device:{DEVICE}");
+    let world = world().await;
+    let leaf = orchestrator(&world).await;
+    let check = async |signer: &Signer, key: &str, statement: &str| {
+        let body = json!({"statement": statement});
+        let path = format!("/internal/keys/{key}/pledge/check");
+        let (status, answer) = internally(&world, signer, "POST", &path, None, &body).await;
+        (status, answer["class"].as_str().unwrap_or("").to_owned())
+    };
+    let class = |status: u16, class: &str| (status, class.to_owned());
+    let good = world.phone.pledge(&TERMS);
+    assert_eq!(answer(world.ask(&good)).await.0, 200);
+
+    assert_eq!(check(&world.agent, KEY, &good).await.0, 403);
+    assert_eq!(
+        check(&leaf, "key_other", &good).await,
+        class(400, "bad_request")
+    );
+    assert_eq!(
+        check(&leaf, KEY, "nothing").await,
+        class(400, "bad_request")
+    );
+    assert_eq!(check(&leaf, KEY, &good).await, class(204, ""));
+    // The certificate of the device runs out within days, which ends nothing it signed.
+    world.clock.set(NOW + 20_000);
+    assert_eq!(check(&leaf, KEY, &good).await, class(204, ""));
+
+    world.denied.set_down(true);
+    assert_eq!(
+        check(&leaf, KEY, &good).await,
+        class(503, "ledger_unavailable")
+    );
+    world.denied.set_down(false);
+    world.denied.deny(&device, &NOW.to_string()).await;
+    assert_eq!(check(&leaf, KEY, &good).await, class(422, "pledge_refused"));
+}
+
+#[tokio::test]
 async fn an_older_statement_is_refused_once_a_newer_one_is_kept() {
     let world = world().await;
     let leaf = orchestrator(&world).await;
