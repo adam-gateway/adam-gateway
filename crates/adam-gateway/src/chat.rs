@@ -168,7 +168,7 @@ struct ToolResult {
 }
 
 /// Whether a `function_call_output`'s list is a list of content parts, and not a tool's own JSON.
-fn is_content(parts: &[Value]) -> bool {
+pub(crate) fn is_content(parts: &[Value]) -> bool {
     !parts.is_empty()
         && parts.iter().all(|part| {
             matches!(
