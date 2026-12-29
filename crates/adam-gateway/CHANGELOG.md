@@ -1,5 +1,12 @@
 # Changelog
 
+## [6.21.5](https://github.com/vaam-apps/adam-gateway/compare/adam-gateway-v6.21.4...adam-gateway-v6.21.5) (2026-12-29)
+
+
+### Bug Fixes
+
+* **responses:** send the text of a reasoning item where llama.cpp reads it ([#202](https://github.com/vaam-apps/adam-gateway/issues/202)) ([f886330](https://github.com/vaam-apps/adam-gateway/commit/f886330d541a5885e66bc722fdc7a8e41a61f756))
+
 ## [6.21.4](https://github.com/vaam-apps/adam-gateway/compare/adam-gateway-v6.21.3...adam-gateway-v6.21.4) (2026-12-29)
 
 
