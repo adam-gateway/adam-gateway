@@ -64,7 +64,7 @@ pub enum Event {
         meta: ResponseMeta,
     },
     /// What the provider has counted so far, when it counts before the end (Anthropic's `message_start` and
-    /// `message_delta`, Gemini's `usageMetadata` on every chunk). Cumulative: the last one wins. It is metered
+    /// `message_delta`, Gemini's `usageMetadata` and DeepInfra's `usage` on every chunk). Cumulative: the last one wins. It is metered
     /// only when the **caller** leaves before the answer ends (ADR-0058, decision 6); a cut or failed answer
     /// stays unmetered, and a finished one is metered from its `Done`.
     Progress {
@@ -96,7 +96,7 @@ impl Event {
     /// Whether the event is for the gateway's own counting and nothing else: no front door, and no byte on the wire, is made from it.
     #[must_use]
     pub fn is_internal(&self) -> bool {
-        matches!(self, Self::Held { .. })
+        matches!(self, Self::Held { .. } | Self::Progress { .. })
     }
 }
 
