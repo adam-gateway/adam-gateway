@@ -302,7 +302,7 @@ async fn list_models(
         .iter()
         .map(|model| model.to_json())
         .collect();
-    Json(json!({"object": "list", "data": data}))
+    Json(crate::sorted(json!({"object": "list", "data": data})))
 }
 
 async fn get_model(
@@ -315,7 +315,7 @@ async fn get_model(
         return error.into_response();
     }
     match gateway.catalogue.model(caller.as_ref(), &id).await {
-        Some(model) => Json(model.to_json()).into_response(),
+        Some(model) => Json(crate::sorted(model.to_json())).into_response(),
         None => GatewayError::ModelNotFound(id).into_response(),
     }
 }

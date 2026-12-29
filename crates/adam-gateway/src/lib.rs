@@ -116,3 +116,10 @@ pub mod usage;
 pub mod wire;
 
 pub use api::{Gateway, router};
+
+/// `value` with every object's keys sorted, for an answer whose bytes are a contract (the model lists, an error) and for a
+/// local token count. Everything else keeps the order it came in: a schema's order is the order a model answers in.
+pub(crate) fn sorted(mut value: serde_json::Value) -> serde_json::Value {
+    value.sort_all_objects();
+    value
+}

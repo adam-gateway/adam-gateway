@@ -294,7 +294,7 @@ fn without_id(item: &Value) -> String {
     match item {
         Value::Object(object) => {
             let mut object = object.clone();
-            object.remove("id");
+            object.shift_remove("id");
             Value::Object(object).to_string()
         }
         other => other.to_string(),
@@ -420,7 +420,7 @@ mod tests {
         assert_eq!(
             kept[1].parts,
             [Part::text(
-                r#"{"status":"completed","type":"web_search_call"}"#
+                r#"{"type":"web_search_call","status":"completed"}"#
             )]
         );
         assert_eq!(kept[2].parts, [Part::text("hmm")]);

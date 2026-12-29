@@ -268,7 +268,7 @@ fn write_content(digest: &mut Digest, content: Content<'_>) {
                     (Some(text), _) => digest.tagged(b't', text.as_bytes()),
                     (None, Value::Object(object)) => {
                         let mut object = object.clone();
-                        object.remove("id");
+                        object.shift_remove("id");
                         digest.tagged(b'p', Value::Object(object).to_string().as_bytes());
                     }
                     (None, other) => digest.tagged(b'p', other.to_string().as_bytes()),

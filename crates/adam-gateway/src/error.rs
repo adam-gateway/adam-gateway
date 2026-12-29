@@ -807,7 +807,7 @@ pub fn anthropic_body(status: StatusCode, message: &str, code: Option<&str>) -> 
     if let Some(code) = code {
         error["details"] = json!({"error_code": code});
     }
-    json!({"type": "error", "error": error})
+    crate::sorted(json!({"type": "error", "error": error}))
 }
 
 impl GatewayError {
@@ -825,7 +825,7 @@ impl GatewayError {
         ) {
             details.extend(extra);
         }
-        let mut response = (status, Json(body)).into_response();
+        let mut response = (status, Json(crate::sorted(body))).into_response();
         if let Some(value) = retry_after {
             response.headers_mut().insert(header::RETRY_AFTER, value);
         }
@@ -895,7 +895,7 @@ impl GatewayError {
         if let (Some(extra), Some(error)) = (self.extra_fields(), body["error"].as_object_mut()) {
             error.extend(extra);
         }
-        body
+        crate::sorted(body)
     }
 
     /// The fields beyond the four that a refusal's `error` object holds: the cap of a person's own key names its provider and
