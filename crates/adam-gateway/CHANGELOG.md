@@ -1,5 +1,13 @@
 # Changelog
 
+## [6.21.4](https://github.com/vaam-apps/adam-gateway/compare/adam-gateway-v6.21.3...adam-gateway-v6.21.4) (2026-12-29)
+
+
+### Bug Fixes
+
+* **deepinfra:** meter an answer the caller leaves before its end ([#199](https://github.com/vaam-apps/adam-gateway/issues/199)) ([16ebfff](https://github.com/vaam-apps/adam-gateway/commit/16ebfffaf51bc021785199bbf8b7fd9c1678d27d))
+* **responses:** write a finished response again when the store misses it ([#201](https://github.com/vaam-apps/adam-gateway/issues/201)) ([35802c3](https://github.com/vaam-apps/adam-gateway/commit/35802c34a5ec100a663e2453661c70e341f29c5e))
+
 ## [6.21.3](https://github.com/vaam-apps/adam-gateway/compare/adam-gateway-v6.21.2...adam-gateway-v6.21.3) (2026-12-29)
 
 
