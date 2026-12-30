@@ -15,7 +15,7 @@ digest=${2:?DIGEST}
 out=${3:?OUT}
 component=adam-gateway
 chart="charts/$component"
-image="ghcr.io/vaam-apps/adam-gateway"
+image="ghcr.io/adam-gateway/adam-gateway"
 
 need helm "Install it: https://helm.sh/docs/intro/install/"
 [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "pin-chart.sh: $digest is not sha256:<64 hex>" >&2; exit 1; }

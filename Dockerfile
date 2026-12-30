@@ -1,6 +1,6 @@
 # The image of adam-gateway:
 #
-#   docker build -t ghcr.io/vaam-apps/adam-gateway .
+#   docker build -t ghcr.io/adam-gateway/adam-gateway .
 #
 # The shape is ADORSYS-GIS/lightbridge-authz's: a static musl binary compiled on alpine, shipped on
 # distroless `nonroot`. The `builder` stage compiles the workspace's dependencies once (cargo-chef), then the
