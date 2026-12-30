@@ -42,8 +42,8 @@ reference, read 2026-12-30). The route needs no key and ignores one.
 
 ## Where the values come from
 
-- The context window, the modalities and the efforts come from the model's own entry. `none` is left out, because it isn't a
-  level in Codex's menu.
+- The context window, the modalities and the efforts come from the model's own entry. A model that lists `none`
+  can answer without thinking, and Codex shows that as a level too.
 - The default effort is the model's `reasoning.defaultEffort`.
 - The rest is the same for every model: the instructions, the shell tool and the limit on a tool's output
   (`crates/adam-gateway/src/codex_models.rs`).

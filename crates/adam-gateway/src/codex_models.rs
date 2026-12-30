@@ -36,6 +36,7 @@ const TOOL_OUTPUT_TOKENS: u32 = 10_000;
 /// What Codex shows beside an effort.
 fn about(effort: &str) -> &'static str {
     match effort {
+        "none" => "No thinking, the fastest",
         "minimal" => "The least thinking",
         "low" => "Faster answers",
         "medium" => "A balance of speed and thinking",
@@ -53,19 +54,9 @@ fn entry(model: &ModelEntry) -> Option<Value> {
         return None;
     }
     let reasoning = model.extras.reasoning.as_ref();
-    // `none` turns thinking off: it is no level of a menu of levels.
-    let efforts: Vec<&String> = reasoning
-        .map(|r| {
-            r.supported_efforts
-                .iter()
-                .filter(|e| *e != "none")
-                .collect()
-        })
-        .unwrap_or_default();
-    let default = reasoning
-        .and_then(|r| r.default_effort.as_ref())
-        .filter(|effort| efforts.contains(effort));
-    let levels: Vec<Value> = efforts
+    let levels: Vec<Value> = reasoning
+        .map(|r| r.supported_efforts.as_slice())
+        .unwrap_or_default()
         .iter()
         .map(|effort| json!({"effort": effort, "description": about(effort)}))
         .collect();
@@ -80,7 +71,7 @@ fn entry(model: &ModelEntry) -> Option<Value> {
         "display_name": listing.name,
         "description": listing.description.as_ref().unwrap_or(&model.extras.description),
         "base_instructions": INSTRUCTIONS,
-        "default_reasoning_level": default,
+        "default_reasoning_level": reasoning.and_then(|r| r.default_effort.as_ref()),
         "supported_reasoning_levels": levels,
         "shell_type": "shell_command",
         "visibility": "list",

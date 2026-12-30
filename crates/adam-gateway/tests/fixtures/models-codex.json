@@ -32,6 +32,10 @@
       "default_reasoning_level": "medium",
       "supported_reasoning_levels": [
         {
+          "effort": "none",
+          "description": "No thinking, the fastest"
+        },
+        {
           "effort": "low",
           "description": "Faster answers"
         },
