@@ -1,5 +1,12 @@
 # Changelog
 
+## [6.23.0](https://github.com/vaam-apps/adam-gateway/compare/adam-gateway-v6.22.0...adam-gateway-v6.23.0) (2026-12-30)
+
+
+### Features
+
+* **gateway:** compress a streamed answer for the caller that accepts it ([#209](https://github.com/vaam-apps/adam-gateway/issues/209)) ([b671955](https://github.com/vaam-apps/adam-gateway/commit/b671955a4e012e54c88f9c50ec239d097ba3d037))
+
 ## [6.22.0](https://github.com/vaam-apps/adam-gateway/compare/adam-gateway-v6.21.5...adam-gateway-v6.22.0) (2026-12-29)
 
 
