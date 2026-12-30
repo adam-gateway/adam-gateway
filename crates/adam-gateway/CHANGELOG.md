@@ -1,5 +1,12 @@
 # Changelog
 
+## [6.27.0](https://github.com/vaam-apps/adam-gateway/compare/adam-gateway-v6.26.0...adam-gateway-v6.27.0) (2026-12-30)
+
+
+### Features
+
+* **gateway:** name the coding tool on the usage event ([#217](https://github.com/vaam-apps/adam-gateway/issues/217)) ([305b56b](https://github.com/vaam-apps/adam-gateway/commit/305b56bdb0432ac11087f7e2d62d5ff6172d373d))
+
 ## [6.26.0](https://github.com/vaam-apps/adam-gateway/compare/adam-gateway-v6.25.0...adam-gateway-v6.26.0) (2026-12-30)
 
 
