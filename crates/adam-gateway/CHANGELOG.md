@@ -1,5 +1,12 @@
 # Changelog
 
+## [6.25.0](https://github.com/vaam-apps/adam-gateway/compare/adam-gateway-v6.24.0...adam-gateway-v6.25.0) (2026-12-30)
+
+
+### Features
+
+* **gateway:** compress a JSON answer for the caller that accepts it ([#213](https://github.com/vaam-apps/adam-gateway/issues/213)) ([ce921f9](https://github.com/vaam-apps/adam-gateway/commit/ce921f9813ba7f2354f880c67fbf47e79351b0b6))
+
 ## [6.24.0](https://github.com/vaam-apps/adam-gateway/compare/adam-gateway-v6.23.0...adam-gateway-v6.24.0) (2026-12-30)
 
 
