@@ -1,5 +1,12 @@
 # Changelog
 
+## [6.26.0](https://github.com/vaam-apps/adam-gateway/compare/adam-gateway-v6.25.0...adam-gateway-v6.26.0) (2026-12-30)
+
+
+### Features
+
+* **gateway:** offer one model to Codex under a second name ([#215](https://github.com/vaam-apps/adam-gateway/issues/215)) ([9102f16](https://github.com/vaam-apps/adam-gateway/commit/9102f16dd56da0228022d635654565e6a1348e5f))
+
 ## [6.25.0](https://github.com/vaam-apps/adam-gateway/compare/adam-gateway-v6.24.0...adam-gateway-v6.25.0) (2026-12-30)
 
 
