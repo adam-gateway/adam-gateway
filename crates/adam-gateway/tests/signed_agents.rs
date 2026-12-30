@@ -289,7 +289,8 @@ async fn an_honest_call_is_billed_to_the_person_who_signed_the_prompt() {
             // a run id is correlation only, and a stamp the agent made up is nothing on this path
             .header("x-run-id", "run-1")
             .header("x-edge-verified", "1")
-            .header("x-account-id", "acc_victim"),
+            .header("x-account-id", "acc_victim")
+            .header("user-agent", "opencode/2.7.0"),
     )
     .await;
     assert_eq!(status, 200, "{body}");
@@ -300,6 +301,7 @@ async fn an_honest_call_is_billed_to_the_person_who_signed_the_prompt() {
         Some("chat"),
         "azp is the workload's device"
     );
+    assert_eq!(events[0].app, Some("opencode"));
     assert_eq!(events[0].thread_id.as_deref(), Some(THREAD));
     assert_eq!(events[0].message_id.as_deref(), Some(MESSAGE));
     let seen = world.harness.stub.seen.lock().await;
@@ -1695,6 +1697,7 @@ mod isolation {
             account_id: account.to_owned(),
             person_id: person.map(str::to_owned),
             azp: None,
+            app: None,
             thread_id: None,
             message_id: None,
             project: None,

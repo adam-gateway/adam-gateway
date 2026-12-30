@@ -102,6 +102,7 @@ fn event(id: &str, account: &str) -> UsageEvent {
         account_id: account.into(),
         model: "m-json".into(),
         azp: None,
+        app: None,
         thread_id: None,
         message_id: None,
         project: None,

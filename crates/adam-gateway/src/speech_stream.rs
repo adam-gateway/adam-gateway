@@ -739,6 +739,7 @@ impl Session {
             model: self.entry.id.clone(),
             provider: self.entry.provider.clone(),
             azp: billed_to.azp,
+            app: billed_to.app,
             thread_id: billed_to.thread_id,
             message_id: billed_to.message_id,
             event_id: self.event_id.clone(),

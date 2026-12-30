@@ -30,6 +30,9 @@ pub struct Caller {
     pub person_id: Option<String>,
     /// The kind of client that signed, when the edge stamped one. It rides on the usage record as `azp`.
     pub azp: Option<String>,
+    /// The coding tool the call says it comes from ([`crate::coding_tool`]). It rides on the usage record as `app` and decides
+    /// nothing: the caller can write what it likes.
+    pub app: Option<&'static str>,
     /// The thread the person's signed prompt names. Only a signed agent's call has one ([`crate::signed_agents`]); it goes
     /// to the log and the usage event, and pays for nothing.
     pub thread_id: Option<String>,
@@ -57,6 +60,8 @@ pub struct Billed {
     pub member_id: Option<String>,
     /// The kind of client that signed.
     pub azp: Option<String>,
+    /// The coding tool the call says it comes from.
+    pub app: Option<&'static str>,
     /// The thread; never for a project or an account of several members.
     pub thread_id: Option<String>,
     /// The message; never for a project or an account of several members.
@@ -112,6 +117,7 @@ impl Caller {
                 project: None,
                 member_id: Some(self.account_id),
                 azp: self.azp,
+                app: self.app,
                 thread_id: None,
                 message_id: None,
             };
@@ -127,6 +133,7 @@ impl Caller {
                 account_id: self.account_id,
                 member_id: None,
                 azp: self.azp,
+                app: self.app,
                 thread_id: self.thread_id,
                 message_id: self.message_id,
             },
@@ -140,6 +147,7 @@ impl Caller {
                 }),
                 member_id: None,
                 azp: self.azp,
+                app: self.app,
                 thread_id: None,
                 message_id: None,
             },
@@ -260,6 +268,7 @@ impl CallerIdentity for EdgeHeaders {
             account_id,
             person_id: None,
             azp,
+            app: crate::coding_tool::named(headers),
             thread_id: None,
             message_id: None,
             project: None,
@@ -295,6 +304,7 @@ impl CallerIdentity for OpenForDevelopment {
             account_id: OPEN_ACCOUNT.to_owned(),
             person_id: None,
             azp: None,
+            app: crate::coding_tool::named(headers),
             thread_id: None,
             message_id: None,
             project: None,
