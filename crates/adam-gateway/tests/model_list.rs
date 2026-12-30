@@ -585,3 +585,70 @@ async fn the_budget_is_capped_at_the_callers_output_limit() {
     .await;
     assert_eq!(roomy["thinking_budget_tokens"], 8192);
 }
+
+// --- The list for Codex (`GET {openai}/models/codex.json`) ---------------------------------------------------------------
+
+/// `RICH` (efforts none, low, medium and high) and `MINIMAL`, each offered to Codex; `MINIMAL` comes first in the menu.
+fn codex_models() -> Vec<ModelEntry> {
+    let rich = format!("{RICH}    codex: {{ name: Rich in Codex, priority: 1 }}\n");
+    let minimal =
+        format!("{MINIMAL}    codex: {{ name: Small in Codex, description: For small work. }}\n");
+    load(&format!("{rich}{minimal}")).expect("valid").models
+}
+
+#[test]
+fn codex_gets_each_offered_model_with_what_the_catalogue_knows() {
+    assert_eq!(
+        adam_gateway::codex_models::list(&codex_models()),
+        golden("models-codex.json")
+    );
+}
+
+#[test]
+fn a_model_with_no_name_for_codex_is_not_offered_to_it() {
+    let models = load(&format!("{RICH}{MINIMAL}")).expect("valid").models;
+    assert_eq!(
+        adam_gateway::codex_models::list(&models),
+        json!({"models": []})
+    );
+}
+
+#[test]
+fn the_name_for_codex_does_not_change_the_model_list() {
+    assert_eq!(codex_models()[0].to_json(), only(RICH).to_json());
+}
+
+#[test]
+fn the_rules_of_the_list_for_codex() {
+    let empty = errors_of(&format!("{MINIMAL}    codex: {{ name: ' ' }}\n"));
+    assert!(empty.contains("models[0].codex.name"), "{empty}");
+    let taken = errors_of(&MINIMAL.replace("id: minimal-1", "id: codex.json"));
+    assert!(taken.contains("models[0].id"), "{taken}");
+    let speech = errors_of(&format!(
+        "{}    kind: transcription\n    codex: {{ name: Ears }}\n",
+        MINIMAL
+    ));
+    assert!(speech.contains("models[0].codex"), "{speech}");
+}
+
+#[tokio::test]
+async fn codex_reads_its_list_with_or_without_a_key() {
+    let harness = start(Options {
+        models: Some(codex_models()),
+        ..Options::default()
+    })
+    .await;
+    let url = format!("{}/openai/v1/models/codex.json", harness.base);
+    for request in [
+        harness.client.get(&url),
+        harness.client.get(&url).bearer_auth("sk-anything"),
+    ] {
+        let answer = request.send().await.unwrap();
+        assert_eq!(answer.status(), 200);
+        assert_eq!(answer.headers()["content-type"], "application/json");
+        assert_eq!(
+            answer.json::<Value>().await.unwrap(),
+            golden("models-codex.json")
+        );
+    }
+}

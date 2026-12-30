@@ -194,6 +194,11 @@ pub fn router_under(base: &BasePath, surfaces: &Surfaces, gateway: Arc<Gateway>)
 fn openai_surface(gateway: Arc<Gateway>) -> Router {
     Router::new()
         .route("/models", get(list_models))
+        // The same models as Codex reads them. A fixed name wins over `{id}`, and no model may have it as its id.
+        .route(
+            &format!("/models/{}", crate::codex_models::FILE_NAME),
+            get(list_for_codex),
+        )
         .route("/models/{id}", get(get_model))
         .route("/responses", post(call).get(crate::responses_ws::upgrade))
         .route(
@@ -307,6 +312,12 @@ async fn list_models(
         .map(|model| model.to_json())
         .collect();
     Json(crate::sorted(json!({"object": "list", "data": data})))
+}
+
+async fn list_for_codex(State(gateway): State<Arc<Gateway>>) -> Json<Value> {
+    // The public list for everybody: a person's own models carry no name for Codex.
+    let models = gateway.catalogue.models(None).await;
+    Json(crate::codex_models::list(models.iter().map(Arc::as_ref)))
 }
 
 async fn get_model(

@@ -1793,6 +1793,22 @@ pub struct ModelSection {
     pub knowledge_cutoff: Option<String>,
     /// OpenRouter's `is_open_weight` (default false).
     pub is_open_weight: Option<bool>,
+    /// Offers the model to Codex, in the list `GET {openai}/models/codex.json`, under this name. Only for a text model.
+    /// Default: the model is not in that list.
+    pub codex: Option<CodexSection>,
+}
+
+/// How Codex shows a model. Its window, modalities and efforts come from the model itself.
+#[derive(Clone, Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct CodexSection {
+    /// The name in Codex's menu.
+    pub name: String,
+    /// The line under the name (default: the model's `description`).
+    pub description: Option<String>,
+    /// The place in the menu, lowest first; models with the same one keep the order of this file (default 0).
+    #[serde(default)]
+    pub priority: u32,
 }
 
 /// One provider of a model that several providers serve (`models[].upstreams[]`).
@@ -2363,6 +2379,7 @@ impl Rules for FileConfig {
                     "must be non-empty and unique",
                 ));
             }
+            codex_rules(model, &key, &mut errors);
             model.upstream_rules(&key, &self.providers, &mut errors);
             let speech_model = matches!(
                 model.kind,
@@ -2663,6 +2680,31 @@ fn speech_section_rules(section: &TranscriptionSection, errors: &mut Vec<FileErr
         errors.push(FileError::rule(
             "speech.transcription.maxBodyBytes",
             format!("expected 1 to {MAX_TRANSCRIPTION_BODY}"),
+        ));
+    }
+}
+
+/// The rules of the list for Codex: its file name is no model's id, and only a text model with a name is in it.
+fn codex_rules(model: &ModelSection, key: &str, errors: &mut Vec<FileError>) {
+    if model.id == crate::codex_models::FILE_NAME {
+        errors.push(FileError::rule(
+            format!("{key}.id"),
+            "is the name of the model list for Codex",
+        ));
+    }
+    let Some(codex) = &model.codex else {
+        return;
+    };
+    if codex.name.trim().is_empty() {
+        errors.push(FileError::rule(
+            format!("{key}.codex.name"),
+            "must not be empty",
+        ));
+    }
+    if model.kind.unwrap_or_default() != ModelKind::Text {
+        errors.push(FileError::rule(
+            format!("{key}.codex"),
+            "only for a text model",
         ));
     }
 }
@@ -3815,6 +3857,11 @@ impl Config {
                         expiration_date: m.expiration_date.clone(),
                         knowledge_cutoff: m.knowledge_cutoff.clone(),
                         is_open_weight: m.is_open_weight.unwrap_or(false),
+                        codex: m.codex.as_ref().map(|c| crate::codex_models::CodexListing {
+                            name: c.name.clone(),
+                            description: c.description.clone(),
+                            priority: c.priority,
+                        }),
                     },
                     // The file's models are charged. Nothing in the file, a header or a body can say otherwise.
                     billing: crate::catalogue::Billing::Priced,

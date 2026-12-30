@@ -16,7 +16,7 @@ Each provider-compatible surface has its own prefix, and no surface sits at the 
 
 | Surface | Key | Default | Routes |
 |---|---|---|---|
-| OpenAI-compatible | `surfaces.openai.basePath` | `/openai/v1` | `{prefix}/responses`, `{prefix}/responses/{response_id}`, `{prefix}/responses/{response_id}/input_items`, `{prefix}/responses/{response_id}/context`, `{prefix}/chat/completions` (legacy), `{prefix}/audio/transcriptions` ([speech to text](../../docs/speech.md)), `{prefix}/audio/speech` ([text to speech](../../docs/speech.md#text-to-speech)), `{prefix}/models`, `{prefix}/models/{id}` |
+| OpenAI-compatible | `surfaces.openai.basePath` | `/openai/v1` | `{prefix}/responses`, `{prefix}/responses/{response_id}`, `{prefix}/responses/{response_id}/input_items`, `{prefix}/responses/{response_id}/context`, `{prefix}/chat/completions` (legacy), `{prefix}/audio/transcriptions` ([speech to text](../../docs/speech.md)), `{prefix}/audio/speech` ([text to speech](../../docs/speech.md#text-to-speech)), `{prefix}/models`, `{prefix}/models/{id}`, `{prefix}/models/codex.json` ([for Codex](../../docs/codex-models.md)) |
 | Anthropic Messages | `surfaces.anthropic.basePath` | `/anthropic/v1` | `{prefix}/messages`, `{prefix}/models`, `{prefix}/models/{id}` |
 | Speech | `surfaces.speech.basePath` | `/speech/v1` | `{prefix}/stream`, a WebSocket upgrade: the live dictation session ([speech to text](../../docs/speech.md#the-live-session)) |
 
@@ -35,7 +35,7 @@ The gateway serves no Gemini-compatible surface. It speaks that wire only to pro
 | `POST /anthropic/v1/messages`, JSON and SSE, translated to the Responses request at the edge; Anthropic's error shape | Prompt caching, server tools, structured output and signed thinking on that front door |
 | `POST /openai/v1/responses/input_tokens`: the input tokens of a request, without running the model ([input token counts](#input-token-counts)) | |
 | `GET /openai/v1/responses` with a WebSocket upgrade: OpenAI's WebSocket mode ([below](#the-websocket-mode)) | The edge route and the proxy's WebSocket setting for it (deployment changes) |
-| `/openai/v1/models`, `/openai/v1/models/{id}`, `/anthropic/v1/models`, `/anthropic/v1/models/{id}` | |
+| `/openai/v1/models`, `/openai/v1/models/{id}`, `/openai/v1/models/codex.json`, `/anthropic/v1/models`, `/anthropic/v1/models/{id}` | |
 | Identity from the edge's headers: the verified mark and the account header; a request without them is a 401 | The verifier's realtime |
 | A cloud agent's signed call, checked here and billed to its run's account ([signed agents](#signed-agents), off by default) | |
 | A call made with an API key, billed to its person by the statement their device signed, up to its monthly limit ([key pledges](../../docs/key-pledges.md), off by default) | WebSockets with a key |

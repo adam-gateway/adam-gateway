@@ -460,6 +460,8 @@ providers:
 #   `text+image->text`), tokenizer (`Other`), instructType (null), isModerated (false), perRequestLimits (null),
 #   defaultParameters ({}), reasoning (null), expirationDate (null) and knowledgeCutoff (null), each `YYYY-MM-DD`,
 #   isOpenWeight (false). `created` is Unix seconds (0 when unknown).
+# `codex` ({ name, description, priority }) offers a text model to Codex, in the list `GET /openai/v1/models/codex.json`
+# (docs/codex-models.md). It isn't part of this list. A model without it is not offered.
 # Extra prices, all optional and listed only when set: requestNanoUsd, imageNanoUsd, webSearchNanoUsd (nano-USD per
 # request, image, search) and internalReasoningNanoPerMillion, inputCacheWriteNanoPerMillion (like the others).
 # `reasoning` is OpenRouter's object. Each effort is a value of the Responses API's `reasoning.effort` (none, minimal,
