@@ -160,8 +160,8 @@ jobs:
           {
             echo "short=${short}"
             echo "list<<EOF"
-            echo "ghcr.io/vaam-apps/adam-gateway:main"
-            echo "ghcr.io/vaam-apps/adam-gateway:sha-${short}"
+            echo "ghcr.io/adam-gateway/adam-gateway:main"
+            echo "ghcr.io/adam-gateway/adam-gateway:sha-${short}"
             echo "EOF"
           } >> "$GITHUB_OUTPUT"
       # The image is built once into the local Docker store and scanned (tools/ci/image-scan.sh): a fixable HIGH or

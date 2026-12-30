@@ -1,7 +1,7 @@
 //! The port to adam-treasury (ADR-0052), and what implements it.
 //!
 //! The gateway does not keep a ledger. The balance of a paying account, its credits, its debt and the
-//! once-only booking of a payment or a refund are adam-treasury's (vaam-apps/adam-treasury, deployed as its own
+//! once-only booking of a payment or a refund are adam-treasury's (adam-gateway/adam-treasury, deployed as its own
 //! service); this crate is the only place that knows how to ask. A service holds an `Arc<dyn Billing>`, so a
 //! test swaps in [`FakeBilling`] and the owner's standing rule (ports, adapters, configuration) holds.
 //!

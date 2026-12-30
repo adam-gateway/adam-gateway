@@ -9,7 +9,7 @@ global:
       # The tag: this component's release, which release-please writes with the chart's version,
       # so a published chart pulls the image its release published (ADR-0047). A deployment may
       # set another tag; production pins a release (`X.Y.Z`) with its digest.
-      repository: "ghcr.io/vaam-apps/adam-gateway"
+      repository: "ghcr.io/adam-gateway/adam-gateway"
       version: "6.27.0" # x-release-please-version
       # The image's digest (`sha256:...`), set beside `version` so the pod runs exactly the signed
       # image even if the tag moves. Empty here: release.yml pins it in the published chart only.
@@ -206,7 +206,7 @@ config:
       - anchor: /openai/v1/responses
         title: Responses API
         serviceDoc:
-          - { href: "https://github.com/vaam-apps/adam-gateway/blob/main/crates/adam-gateway/README.md", type: text/html }
+          - { href: "https://github.com/adam-gateway/adam-gateway/blob/main/crates/adam-gateway/README.md", type: text/html }
         status:
           - { href: /readyz }
         serviceMeta:
@@ -214,13 +214,13 @@ config:
       - anchor: /openai/v1/models
         title: Model list
         serviceDoc:
-          - { href: "https://github.com/vaam-apps/adam-gateway/blob/main/crates/adam-gateway/README.md", type: text/html }
+          - { href: "https://github.com/adam-gateway/adam-gateway/blob/main/crates/adam-gateway/README.md", type: text/html }
         status:
           - { href: /readyz }
       - anchor: /anthropic/v1/messages
         title: Anthropic Messages API
         serviceDoc:
-          - { href: "https://github.com/vaam-apps/adam-gateway/blob/main/docs/anthropic-messages.md", type: text/html }
+          - { href: "https://github.com/adam-gateway/adam-gateway/blob/main/docs/anthropic-messages.md", type: text/html }
         status:
           - { href: /readyz }
         serviceMeta:
@@ -228,7 +228,7 @@ config:
       - anchor: /anthropic/v1/models
         title: "Model list, Anthropic's shape"
         serviceDoc:
-          - { href: "https://github.com/vaam-apps/adam-gateway/blob/main/docs/anthropic-messages.md", type: text/html }
+          - { href: "https://github.com/adam-gateway/adam-gateway/blob/main/docs/anthropic-messages.md", type: text/html }
         status:
           - { href: /readyz }
 

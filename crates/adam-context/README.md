@@ -13,7 +13,7 @@ The crate is not on crates.io. Pin it to a gateway release tag:
 
 ```toml
 [dependencies]
-adam-context = { git = "https://github.com/vaam-apps/adam-gateway", tag = "adam-gateway-v5.2.0" }
+adam-context = { git = "https://github.com/adam-gateway/adam-gateway", tag = "adam-gateway-v5.2.0" }
 ```
 
 Use the first `adam-gateway-v…` tag that contains the crate, or a later one. The crate follows the gateway's releases and has no

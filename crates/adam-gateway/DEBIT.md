@@ -65,7 +65,7 @@ spec:
           restartPolicy: Never
           containers:
             - name: reconcile
-              image: ghcr.io/vaam-apps/adam-gateway:X.Y.Z   # the version the gateway runs
+              image: ghcr.io/adam-gateway/adam-gateway:X.Y.Z   # the version the gateway runs
               args: ["--config", "/etc/adam-gateway/config.yaml", "reconcile"]
               env:
                 - name: RECONCILE_S3_ACCESS_KEY_ID

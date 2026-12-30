@@ -5,7 +5,7 @@ lists the models with their prices, meters every call (exact token usage as Open
 before a call is let through. It does not price a call: the OpenTelemetry Collector does.
 
 The repository holds the gateway and the crates it shares. The two stream codecs (`adam-llm-stream`, `adam-cose-stream`) and the request verifier (`adam-request-verify`) live in
-[vaam-apps/adam-stream](https://github.com/vaam-apps/adam-stream) and are pinned by one commit in `Cargo.toml`. The Redis adapter of the verifier's ports
+[adam-gateway/adam-stream](https://github.com/adam-gateway/adam-stream) and are pinned by one commit in `Cargo.toml`. The Redis adapter of the verifier's ports
 stays here, in `crates/adam-gateway/src/redis_store.rs`, because that repository's licence list does not cover the `redis` crate:
 
 | Path | What it is |

@@ -2,7 +2,7 @@
 
 The port to adam-treasury (ADR-0052). The gateway keeps no ledger: the balance of a paying account, its credits, its debt
 and the once-only booking of a payment or a refund are
-[adam-treasury](https://github.com/vaam-apps/adam-treasury)'s (its own service; the SDK is pinned by revision). This crate is the only place that
+[adam-treasury](https://github.com/adam-gateway/adam-treasury)'s (its own service; the SDK is pinned by revision). This crate is the only place that
 knows how to ask it.
 
 | Item | What it is |
