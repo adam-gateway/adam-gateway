@@ -35,6 +35,7 @@
 pub mod account;
 pub mod account_erase;
 pub mod agreement;
+mod answer_encoding;
 pub mod anthropic;
 pub mod api;
 pub mod audio;

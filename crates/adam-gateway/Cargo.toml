@@ -39,6 +39,7 @@ bytes.workspace = true
 futures-util.workspace = true
 # The reconciler (ADR-AG-0008): gzip objects of the collector's archive, read-only S3 requests signed with SigV4.
 flate2.workspace = true
+zstd.workspace = true
 hmac.workspace = true
 sha2.workspace = true
 # The seal keys of `identity.signedAgents.seal`, as the edge's file writes them.

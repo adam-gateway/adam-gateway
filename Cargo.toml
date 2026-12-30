@@ -118,6 +118,11 @@ webpki-roots = "1"
 # A person's own provider key is wiped from memory when it is dropped (crates/adam-gateway/src/own_keys/secret.rs). Already in the
 # lockfile (zeroize 1.x, RustCrypto), so it adds no crate.
 zeroize = "1"
+# Streamed answers as zstd (ADR-AG-0016, answer_encoding.rs). 0.13.5 of 2026-11-12, BSD-3-Clause, over Meta's C library, built from
+# source like ring's C, so the static musl image is unchanged; on crates.io since 2016, kept by gyscos, 580M downloads.
+# No default features: no legacy formats, no dictionary builder. The lockfile holds zstd-sys at 2.1.2: it has the fix of
+# RUSTSEC-2026-0410 (wasm only), and later ones add BSD-2-Clause, which deny.toml does not allow yet.
+zstd = { version = "0.13.5", default-features = false }
 
 [profile.dev]
 # Link steps hold the whole ~600-crate graph per test binary; line tables keep backtraces readable
