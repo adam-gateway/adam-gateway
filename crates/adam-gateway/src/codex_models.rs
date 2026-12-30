@@ -23,6 +23,33 @@ pub struct CodexListing {
     pub description: Option<String>,
     /// The place in the menu, lowest first.
     pub priority: u32,
+    /// More rows for the same model.
+    pub also: Vec<SecondName>,
+}
+
+/// One more row for a model (`models[].codex.also[]`). Codex refuses a list in which two rows have one id, so the row has its
+/// own. The catalogue takes a call to that id as a call to the model.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SecondName {
+    /// The id Codex calls.
+    pub id: String,
+    /// The name in Codex's menu.
+    pub name: String,
+    /// The line under the name: the model's description when the file names none.
+    pub description: Option<String>,
+    /// The place in the menu, lowest first.
+    pub priority: u32,
+    /// The effort Codex starts with: the model's own when the file names none.
+    pub default_effort: Option<String>,
+}
+
+/// What one row of the menu says about itself.
+struct Row<'a> {
+    id: &'a str,
+    name: &'a str,
+    description: Option<&'a String>,
+    priority: u32,
+    default_effort: Option<&'a String>,
 }
 
 /// The instructions Codex sends with every call. Codex has none of its own for a model it does not know.
@@ -47,12 +74,33 @@ fn about(effort: &str) -> &'static str {
     }
 }
 
-/// One model as Codex reads it; `None` for a model that Codex is not offered.
-fn entry(model: &ModelEntry) -> Option<Value> {
-    let listing = model.extras.codex.as_ref()?;
+/// The rows of one model, its own first; none for a model that Codex is not offered.
+fn rows(model: &ModelEntry) -> Vec<Row<'_>> {
+    let Some(listing) = &model.extras.codex else {
+        return Vec::new();
+    };
     if model.extras.kind != ModelKind::Text {
-        return None;
+        return Vec::new();
     }
+    let own = Row {
+        id: &model.id,
+        name: &listing.name,
+        description: listing.description.as_ref(),
+        priority: listing.priority,
+        default_effort: None,
+    };
+    let also = listing.also.iter().map(|second| Row {
+        id: &second.id,
+        name: &second.name,
+        description: second.description.as_ref(),
+        priority: second.priority,
+        default_effort: second.default_effort.as_ref(),
+    });
+    std::iter::once(own).chain(also).collect()
+}
+
+/// One row as Codex reads it.
+fn entry(model: &ModelEntry, row: &Row<'_>) -> Value {
     let reasoning = model.extras.reasoning.as_ref();
     let levels: Vec<Value> = reasoning
         .map(|r| r.supported_efforts.as_slice())
@@ -66,17 +114,17 @@ fn entry(model: &ModelEntry) -> Option<Value> {
         .iter()
         .filter(|m| matches!(m.as_str(), "text" | "image"))
         .collect();
-    Some(json!({
-        "slug": model.id,
-        "display_name": listing.name,
-        "description": listing.description.as_ref().unwrap_or(&model.extras.description),
+    json!({
+        "slug": row.id,
+        "display_name": row.name,
+        "description": row.description.unwrap_or(&model.extras.description),
         "base_instructions": INSTRUCTIONS,
-        "default_reasoning_level": reasoning.and_then(|r| r.default_effort.as_ref()),
+        "default_reasoning_level": row.default_effort.or_else(|| reasoning.and_then(|r| r.default_effort.as_ref())),
         "supported_reasoning_levels": levels,
         "shell_type": "shell_command",
         "visibility": "list",
         "supported_in_api": true,
-        "priority": listing.priority,
+        "priority": row.priority,
         "support_verbosity": false,
         "supports_reasoning_summaries": reasoning.is_some(),
         "supports_parallel_tool_calls": true,
@@ -84,14 +132,17 @@ fn entry(model: &ModelEntry) -> Option<Value> {
         "experimental_supported_tools": [],
         "context_window": model.context_length,
         "input_modalities": inputs,
-    }))
+    })
 }
 
 /// The whole list, by `priority` and then in the catalogue's order.
 #[must_use]
 pub fn list<'a>(models: impl IntoIterator<Item = &'a ModelEntry>) -> Value {
-    let mut models: Vec<&ModelEntry> = models.into_iter().collect();
-    models.sort_by_key(|m| m.extras.codex.as_ref().map_or(u32::MAX, |c| c.priority));
-    let models: Vec<Value> = models.into_iter().filter_map(entry).collect();
+    let mut rows: Vec<(&ModelEntry, Row<'_>)> = models
+        .into_iter()
+        .flat_map(|model| rows(model).into_iter().map(move |row| (model, row)))
+        .collect();
+    rows.sort_by_key(|(_, row)| row.priority);
+    let models: Vec<Value> = rows.iter().map(|(model, row)| entry(model, row)).collect();
     json!({ "models": models })
 }

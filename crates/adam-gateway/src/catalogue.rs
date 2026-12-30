@@ -324,19 +324,34 @@ impl SharedModel {
 pub struct ConfigCatalogue {
     models: BTreeMap<String, Arc<ModelEntry>>,
     shared: BTreeMap<String, Arc<SharedModel>>,
+    /// The id of the model behind each second name (`models[].codex.also[].id`).
+    second_names: BTreeMap<String, String>,
 }
 
 impl ConfigCatalogue {
     /// Build from the file's models. Ids are unique (the file's rules refuse a duplicate).
     #[must_use]
     pub fn new(models: Vec<ModelEntry>) -> Self {
+        let second_names = models
+            .iter()
+            .flat_map(|model| {
+                let also = model.extras.codex.iter().flat_map(|codex| &codex.also);
+                also.map(|second| (second.id.clone(), model.id.clone()))
+            })
+            .collect();
         Self {
             models: models
                 .into_iter()
                 .map(|model| (model.id.clone(), Arc::new(model)))
                 .collect(),
             shared: BTreeMap::new(),
+            second_names,
         }
+    }
+
+    /// The model's own id for the name a caller used.
+    fn own_id<'a>(&'a self, asked: &'a str) -> &'a str {
+        self.second_names.get(asked).map_or(asked, String::as_str)
     }
 
     /// Serve the models named in `upstreams` from several providers, each upstream its weight's share of the calls
@@ -387,13 +402,13 @@ impl ConfigCatalogue {
     /// One model by id.
     #[must_use]
     pub fn model(&self, id: &str) -> Option<Arc<ModelEntry>> {
-        self.models.get(id).cloned()
+        self.models.get(self.own_id(id)).cloned()
     }
 
     /// The upstreams of a shared model.
     #[must_use]
     pub fn shared(&self, id: &str) -> Option<&SharedModel> {
-        self.shared.get(id).map(Arc::as_ref)
+        self.shared.get(self.own_id(id)).map(Arc::as_ref)
     }
 }
 
@@ -409,7 +424,7 @@ impl Catalogue for ConfigCatalogue {
     }
 
     async fn shared(&self, _caller: Option<&Caller>, id: &str) -> Option<Arc<SharedModel>> {
-        self.shared.get(id).cloned()
+        self.shared.get(self.own_id(id)).cloned()
     }
 
     async fn all_models(&self) -> Vec<Arc<ModelEntry>> {

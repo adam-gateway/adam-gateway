@@ -1809,6 +1809,26 @@ pub struct CodexSection {
     /// The place in the menu, lowest first; models with the same one keep the order of this file (default 0).
     #[serde(default)]
     pub priority: u32,
+    /// More rows in Codex's menu for the same model, each with an id of its own (default none).
+    #[serde(default)]
+    pub also: Vec<SecondNameSection>,
+}
+
+/// One more row for a model in Codex's menu. A call to its id is a call to the model, and is charged as one.
+#[derive(Clone, Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct SecondNameSection {
+    /// The id Codex calls: no other model or row has it, and the model list does not show it.
+    pub id: String,
+    /// The name in Codex's menu.
+    pub name: String,
+    /// The line under the name (default: the model's `description`).
+    pub description: Option<String>,
+    /// The place in the menu, lowest first (default 0).
+    #[serde(default)]
+    pub priority: u32,
+    /// The effort Codex starts with, one the model lists (default: the model's `reasoning.defaultEffort`).
+    pub default_effort: Option<String>,
 }
 
 /// One provider of a model that several providers serve (`models[].upstreams[]`).
@@ -2371,8 +2391,11 @@ impl Rules for FileConfig {
             errors.push(FileError::rule("models", "name at least one model"));
         }
         let mut model_ids = BTreeSet::new();
+        // The second names of the list for Codex are ids too, and no model may have one.
+        let mut second_ids: BTreeSet<&str> = self.models.iter().map(|m| m.id.as_str()).collect();
         for (index, model) in self.models.iter().enumerate() {
             let key = format!("models[{index}]");
+            second_name_rules(model, &key, &mut second_ids, &mut errors);
             if model.id.trim().is_empty() || !model_ids.insert(model.id.as_str()) {
                 errors.push(FileError::rule(
                     format!("{key}.id"),
@@ -2681,6 +2704,43 @@ fn speech_section_rules(section: &TranscriptionSection, errors: &mut Vec<FileErr
             "speech.transcription.maxBodyBytes",
             format!("expected 1 to {MAX_TRANSCRIPTION_BODY}"),
         ));
+    }
+}
+
+/// The rules of a model's second names in the list for Codex. `ids` has every id taken so far.
+fn second_name_rules<'a>(
+    model: &'a ModelSection,
+    key: &str,
+    ids: &mut BTreeSet<&'a str>,
+    errors: &mut Vec<FileError>,
+) {
+    let efforts = model.reasoning.as_ref().map_or_else(Vec::new, |r| {
+        if r.budgets.is_empty() {
+            r.supported_efforts.clone()
+        } else {
+            efforts_of_budgets(r)
+        }
+    });
+    for (index, second) in model.codex.iter().flat_map(|c| &c.also).enumerate() {
+        let key = format!("{key}.codex.also[{index}]");
+        let reserved = second.id == crate::codex_models::FILE_NAME || second.id.starts_with("own.");
+        if second.id.trim().is_empty() || reserved || !ids.insert(second.id.as_str()) {
+            errors.push(FileError::rule(
+                format!("{key}.id"),
+                "must be non-empty, unique among all models, and neither `codex.json` nor start with `own.`",
+            ));
+        }
+        if second.name.trim().is_empty() {
+            errors.push(FileError::rule(format!("{key}.name"), "must not be empty"));
+        }
+        if let Some(effort) = &second.default_effort
+            && !efforts.contains(effort)
+        {
+            errors.push(FileError::rule(
+                format!("{key}.defaultEffort"),
+                "must be an effort the model lists",
+            ));
+        }
     }
 }
 
@@ -3861,6 +3921,17 @@ impl Config {
                             name: c.name.clone(),
                             description: c.description.clone(),
                             priority: c.priority,
+                            also: c
+                                .also
+                                .iter()
+                                .map(|s| crate::codex_models::SecondName {
+                                    id: s.id.clone(),
+                                    name: s.name.clone(),
+                                    description: s.description.clone(),
+                                    priority: s.priority,
+                                    default_effort: s.default_effort.clone(),
+                                })
+                                .collect(),
                         }),
                     },
                     // The file's models are charged. Nothing in the file, a header or a body can say otherwise.
