@@ -1,4 +1,4 @@
-//! Answers, compressed (ADR-AG-0016, ADR-AG-0017): an SSE or a JSON answer leaves as zstd or gzip when the caller's
+//! Answers, compressed (ADR-AG-0016, ADR-AG-0018): an SSE or a JSON answer leaves as zstd or gzip when the caller's
 //! `Accept-Encoding` names it.
 //!
 //! The Responses events repeat themselves: `response.created` and `response.completed` echo the instructions and the whole

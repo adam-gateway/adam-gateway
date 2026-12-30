@@ -1,6 +1,6 @@
 # Compressed answers
 
-The gateway compresses a streamed answer (`text/event-stream`) and a JSON answer when the caller's `Accept-Encoding` header names an encoding it writes (ADR-AG-0016, ADR-AG-0017). A caller that names none gets the plain answer.
+The gateway compresses a streamed answer (`text/event-stream`) and a JSON answer when the caller's `Accept-Encoding` header names an encoding it writes (ADR-AG-0016, ADR-AG-0018). A caller that names none gets the plain answer.
 
 | The caller sends | The answer has |
 |---|---|

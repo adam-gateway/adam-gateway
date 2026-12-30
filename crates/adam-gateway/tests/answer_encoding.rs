@@ -1,4 +1,4 @@
-//! Answers, compressed for the caller that asks (ADR-AG-0016, ADR-AG-0017), over a real socket. The rules of the header and the
+//! Answers, compressed for the caller that asks (ADR-AG-0016, ADR-AG-0018), over a real socket. The rules of the header and the
 //! flush after each piece are tested beside the code (`answer_encoding.rs`).
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
