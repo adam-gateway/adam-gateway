@@ -29,7 +29,7 @@ dependencies = [
 [[package]]
 name = "adam-cose-stream"
 version = "3.0.0"
-source = "git+https://github.com/vaam-apps/adam-stream?rev=d46a29cc7b366238c9c9d9fcdb62a059d00a2dc7#d46a29cc7b366238c9c9d9fcdb62a059d00a2dc7"
+source = "git+https://github.com/adam-gateway/adam-stream?rev=d46a29cc7b366238c9c9d9fcdb62a059d00a2dc7#d46a29cc7b366238c9c9d9fcdb62a059d00a2dc7"
 dependencies = [
  "aws-lc-rs",
  "ciborium",
@@ -111,12 +111,12 @@ dependencies = [
 [[package]]
 name = "adam-llm-stream"
 version = "0.4.0"
-source = "git+https://github.com/vaam-apps/adam-stream?rev=d46a29cc7b366238c9c9d9fcdb62a059d00a2dc7#d46a29cc7b366238c9c9d9fcdb62a059d00a2dc7"
+source = "git+https://github.com/adam-gateway/adam-stream?rev=d46a29cc7b366238c9c9d9fcdb62a059d00a2dc7#d46a29cc7b366238c9c9d9fcdb62a059d00a2dc7"
 
 [[package]]
 name = "adam-request-verify"
 version = "1.0.1"
-source = "git+https://github.com/vaam-apps/adam-stream?rev=d46a29cc7b366238c9c9d9fcdb62a059d00a2dc7#d46a29cc7b366238c9c9d9fcdb62a059d00a2dc7"
+source = "git+https://github.com/adam-gateway/adam-stream?rev=d46a29cc7b366238c9c9d9fcdb62a059d00a2dc7#d46a29cc7b366238c9c9d9fcdb62a059d00a2dc7"
 dependencies = [
  "adam-cose-stream",
  "async-trait",
@@ -171,7 +171,7 @@ dependencies = [
 [[package]]
 name = "adam-treasury-sdk"
 version = "0.18.1"
-source = "git+https://github.com/vaam-apps/adam-treasury?rev=7bf74094d2226d68ac2fae94553d87fb039c9216#7bf74094d2226d68ac2fae94553d87fb039c9216"
+source = "git+https://github.com/adam-gateway/adam-treasury?rev=7bf74094d2226d68ac2fae94553d87fb039c9216#7bf74094d2226d68ac2fae94553d87fb039c9216"
 dependencies = [
  "async-trait",
  "cratestack-client",

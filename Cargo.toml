@@ -27,11 +27,11 @@ await_holding_refcell_ref = "deny"
 adam-billing = { path = "crates/adam-billing" }
 # The context breakdown's rules (ADR-AG-0007). The gateway turns on `serde` for its answer.
 adam-context = { path = "crates/adam-context", default-features = false }
-# The stream crates and the request verifier live in vaam-apps/adam-stream, pinned to one full sha: a wire change lands there first, then this pin moves.
-adam-cose-stream = { git = "https://github.com/vaam-apps/adam-stream", rev = "d46a29cc7b366238c9c9d9fcdb62a059d00a2dc7" }
-adam-llm-stream = { git = "https://github.com/vaam-apps/adam-stream", rev = "d46a29cc7b366238c9c9d9fcdb62a059d00a2dc7" }
+# The stream crates and the request verifier live in adam-gateway/adam-stream, pinned to one full sha: a wire change lands there first, then this pin moves.
+adam-cose-stream = { git = "https://github.com/adam-gateway/adam-stream", rev = "d46a29cc7b366238c9c9d9fcdb62a059d00a2dc7" }
+adam-llm-stream = { git = "https://github.com/adam-gateway/adam-stream", rev = "d46a29cc7b366238c9c9d9fcdb62a059d00a2dc7" }
 # The request verifier lives beside the codec (ADR-0004 there); its Redis adapter stays here, in `crates/adam-gateway/src/redis_store.rs`.
-adam-request-verify = { git = "https://github.com/vaam-apps/adam-stream", rev = "d46a29cc7b366238c9c9d9fcdb62a059d00a2dc7" }
+adam-request-verify = { git = "https://github.com/adam-gateway/adam-stream", rev = "d46a29cc7b366238c9c9d9fcdb62a059d00a2dc7" }
 adam-service = { path = "crates/adam-service", default-features = false }
 anyhow = "1"
 async-stream = "0.3"
@@ -58,7 +58,7 @@ jsonschema = { version = "0.64", default-features = false }
 jsonwebtoken = "12"
 # The ledger's client, by git as another repository of ours: it is no longer on crates.io. Pinned to one full sha; it moves to a
 # release tag once the budgets (its ADR 0020) are in one.
-adam-treasury-sdk = { git = "https://github.com/vaam-apps/adam-treasury", rev = "7bf74094d2226d68ac2fae94553d87fb039c9216" }
+adam-treasury-sdk = { git = "https://github.com/adam-gateway/adam-treasury", rev = "7bf74094d2226d68ac2fae94553d87fb039c9216" }
 # The live dictation session (docs/speech.md) decodes the Opus packets of a client in the gateway (speech_opus.rs). 0.1.1 of 2026-03-12, MIT OR Apache-2.0; pure Rust,
 # `#![forbid(unsafe_code)]`, no FFI, so the static musl and distroless image is unchanged, and its one dependency (thiserror 2)
 # is already here. A single maintainer (TadeuszWolfGang), on crates.io since 2026-03-12, 285k downloads; it passes the

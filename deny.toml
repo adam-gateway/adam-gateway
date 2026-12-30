@@ -39,4 +39,4 @@ ignore = [
 unknown-git = "deny"
 # The stream crates (adam-cose-stream, adam-llm-stream) and adam-treasury's SDK, public and pinned to a full sha in
 # Cargo.toml. Remove each if it is published to a registry.
-allow-git = ["https://github.com/vaam-apps/adam-stream", "https://github.com/vaam-apps/adam-treasury"]
+allow-git = ["https://github.com/adam-gateway/adam-stream", "https://github.com/adam-gateway/adam-treasury"]
