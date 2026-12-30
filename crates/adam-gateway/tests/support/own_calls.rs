@@ -1106,6 +1106,7 @@ impl adam_gateway::identity::CallerIdentity for PersonOnEdge {
                 account_id,
                 person_id: read("x-edge-sub"),
                 azp: None,
+                app: None,
                 thread_id: None,
                 message_id: None,
                 project: None,

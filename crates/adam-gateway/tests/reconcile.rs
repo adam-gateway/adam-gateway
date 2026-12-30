@@ -805,6 +805,7 @@ async fn the_batch_rebuilt_from_a_live_record_is_the_one_the_live_debit_sent() {
             account_id: "acc-1".into(),
             model: "m1".into(),
             azp: None,
+            app: None,
             thread_id: None,
             message_id: None,
             project: project.clone(),

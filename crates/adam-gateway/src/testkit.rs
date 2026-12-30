@@ -593,6 +593,7 @@ pub fn caller(account_id: &str) -> Caller {
         account_id: account_id.to_owned(),
         person_id: None,
         azp: None,
+        app: None,
         thread_id: None,
         message_id: None,
         project: None,

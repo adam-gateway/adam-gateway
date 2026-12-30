@@ -813,6 +813,7 @@ mod tests {
             account_id: "u1".into(),
             model: "m".into(),
             azp: None,
+            app: None,
             thread_id: None,
             message_id: None,
             project: None,

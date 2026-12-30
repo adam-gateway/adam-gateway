@@ -1284,6 +1284,7 @@ async fn signed_stand_in(
                 person_id: read("x-edge-sub"),
                 account_id: account,
                 azp: Some("test/agent".to_owned()),
+                app: None,
                 thread_id: Some("thread-1".to_owned()),
                 message_id: None,
                 project: None,

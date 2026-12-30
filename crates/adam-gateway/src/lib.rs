@@ -46,6 +46,7 @@ pub mod budget_treasury;
 pub mod catalogue;
 pub mod chat;
 pub mod codex_models;
+pub mod coding_tool;
 pub mod compact;
 pub mod compaction;
 pub mod completions;

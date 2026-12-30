@@ -892,6 +892,7 @@ mod tests {
             account_id: account.to_owned(),
             person_id: None,
             azp: None,
+            app: None,
             thread_id: None,
             message_id: None,
             project: None,

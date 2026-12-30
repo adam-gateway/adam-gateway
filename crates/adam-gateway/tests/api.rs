@@ -165,6 +165,7 @@ async fn a_responses_json_call_is_passed_through_and_its_usage_recorded() {
             &json!({"model": "m-json", "input": "hi", "max_output_tokens": 50}),
         )
         .header("authorization", "Bearer the-callers-own-token")
+        .header("user-agent", "codex_exec/0.180.0 (Ubuntu 24.4.0; x86_64)")
         .send()
         .await
         .unwrap();
@@ -197,6 +198,7 @@ async fn a_responses_json_call_is_passed_through_and_its_usage_recorded() {
         (event.account_id.as_str(), event.azp.as_deref()),
         ("acc_test", Some("phone"))
     );
+    assert_eq!(event.app, Some("codex"));
     assert_eq!(
         (event.model.as_str(), event.operation),
         ("m-json", "responses")

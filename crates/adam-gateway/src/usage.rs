@@ -30,6 +30,10 @@ pub struct UsageEvent {
     /// The client the person used, when the verifier named one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub azp: Option<String>,
+    /// The coding tool the call says it comes from, one name of a closed list ([`crate::coding_tool`]). The caller's own claim:
+    /// for the person to read, never for a price or a limit. Absent when it names none we know.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub app: Option<&'static str>,
     /// The thread the person's signed prompt named, on a signed agent's call.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub thread_id: Option<String>,
@@ -339,6 +343,9 @@ impl UsageSink for OtelLogSink {
         if let Some(azp) = event.azp {
             attributes.push(("azp".into(), azp.into()));
         }
+        if let Some(app) = event.app {
+            attributes.push(("app".into(), app.into()));
+        }
         if let Some(thread) = event.thread_id {
             attributes.push(("thread_id".into(), thread.into()));
         }
@@ -366,6 +373,7 @@ mod tests {
             account_id: "a".into(),
             model: "m".into(),
             azp: None,
+            app: None,
             thread_id: None,
             message_id: None,
             project: None,
@@ -400,5 +408,16 @@ mod tests {
         assert!(unknown.get("reasoning_tokens").is_none());
         let known = serde_json::to_value(event(Some(0))).expect("json");
         assert_eq!(known["reasoning_tokens"], 0);
+    }
+
+    #[test]
+    fn the_coding_tool_is_on_the_record_when_it_is_known_and_absent_when_it_is_not() {
+        let unknown = serde_json::to_value(event(None)).expect("json");
+        assert!(unknown.get("app").is_none());
+        let known = UsageEvent {
+            app: Some("codex"),
+            ..event(None)
+        };
+        assert_eq!(serde_json::to_value(known).expect("json")["app"], "codex");
     }
 }

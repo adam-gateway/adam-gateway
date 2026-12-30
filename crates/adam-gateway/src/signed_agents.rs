@@ -484,6 +484,7 @@ impl SignedAgents {
             person_id: Some(account_id.clone()),
             account_id,
             azp: Some(identity.device),
+            app: crate::coding_tool::named(&parts.headers),
             thread_id: id(prompt.binding.thread),
             message_id: id(prompt.binding.msg),
             project,

@@ -297,6 +297,10 @@ call, the metrics `gen_ai.client.inference.*` and `gen_ai.server.*`. The gateway
 `llm_flush_late_total`, `llm_upstream_fallbacks_total`, `llm_upstream_pick_total` (by `model`, `provider` and `reason`). **At its default log level the gateway exports no prompt, completion, instruction, reasoning or key**; the DEBUG and TRACE logs of a provider's refusal are off by default and can quote them ([docs/logging.md](../../docs/logging.md)). No metric label names an
 account. `traceparent` goes to the provider.
 
+The usage record's `app` is the coding tool the call says it comes from in `User-Agent`: `codex`, `claude-code`, `opencode`,
+`pi`, `zed`, `kilo-code` or `postman`, and absent for anything else. The header itself is never written: it also tells the
+caller's system. It is the caller's own claim, shown to the person on their usage page, so no price, limit or refusal reads it.
+
 The usage record's `reasoning_tokens` is absent when the provider did not report it, and then so is the trailer's key 4:
 unknown is not zero. llama.cpp's `/v1/responses` sends no `output_tokens_details` and streams reasoning as text, so a
 llama.cpp model's reasoning count is unknown (*verified 2026-11-30*, `tools/server/server-task.cpp` on `master`).
