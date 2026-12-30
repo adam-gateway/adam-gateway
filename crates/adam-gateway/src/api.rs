@@ -183,9 +183,9 @@ pub fn router_under(base: &BasePath, surfaces: &Surfaces, gateway: Arc<Gateway>)
         legacy,
         crate::completions::mark_legacy,
     ));
-    // Over every surface: a streamed answer leaves compressed for the caller that asks (ADR-AG-0016).
+    // Over every surface: an answer leaves compressed for the caller that asks (ADR-AG-0016, ADR-AG-0017).
     let calls = calls.layer(axum::middleware::from_fn(
-        crate::answer_encoding::compress_streams,
+        crate::answer_encoding::compress_answers,
     ));
     calls.merge(probes)
 }
