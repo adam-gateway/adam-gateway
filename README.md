@@ -26,6 +26,7 @@ stays here, in `crates/adam-gateway/src/redis_store.rs`, because that repository
 | `POST /openai/v1/responses` | The Responses API, streamed as SSE or as the compact stream (`Accept: application/cbor-seq`) |
 | `GET /openai/v1/responses/{id}/context` | How much of the context window a stored conversation uses, by category ([docs](docs/context.md)) |
 | `GET /openai/v1/models`, `GET /openai/v1/models/{id}` | The model list |
+| `GET /openai/v1/models/codex.json` | The model list in the shape Codex reads ([docs](docs/codex-models.md)) |
 | `POST /openai/v1/chat/completions` | **Legacy.** Chat Completions, for old clients. Use the Responses API ([docs](docs/chat-completions.md)) |
 | `POST /openai/v1/audio/transcriptions` | Speech to text, OpenAI's file API, billed per audio second ([docs](docs/speech.md)) |
 | `POST /openai/v1/audio/speech` | Text to speech, OpenAI's speech API, the audio streamed back, billed per input character ([docs](docs/speech.md#text-to-speech)) |

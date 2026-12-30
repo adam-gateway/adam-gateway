@@ -148,6 +148,8 @@ pub struct ModelExtras {
     pub knowledge_cutoff: Option<String>,
     /// `is_open_weight`: the model's weights are public (false when absent).
     pub is_open_weight: bool,
+    /// How Codex shows the model (`GET {openai}/models/codex.json`). None: Codex is not offered it. Not in this list.
+    pub codex: Option<crate::codex_models::CodexListing>,
 }
 
 /// Whether the platform charges for a call to a model. The type has no default: every place that builds a [`ModelEntry`]

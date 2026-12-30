@@ -1,0 +1,66 @@
+{
+  "models": [
+    {
+      "slug": "minimal-1",
+      "display_name": "Small in Codex",
+      "description": "For small work.",
+      "base_instructions": "You are a coding agent. You work in the user's project through the tools you are given. Read the code before you change it, keep each change small, follow the project's own conventions and instructions, and run its checks when there are some. Say plainly what you did, what you checked and what you could not check.",
+      "default_reasoning_level": null,
+      "supported_reasoning_levels": [],
+      "shell_type": "shell_command",
+      "visibility": "list",
+      "supported_in_api": true,
+      "priority": 0,
+      "support_verbosity": false,
+      "supports_reasoning_summaries": false,
+      "supports_parallel_tool_calls": true,
+      "truncation_policy": {
+        "mode": "tokens",
+        "limit": 10000
+      },
+      "experimental_supported_tools": [],
+      "context_window": 8192,
+      "input_modalities": [
+        "text"
+      ]
+    },
+    {
+      "slug": "rich-1",
+      "display_name": "Rich in Codex",
+      "description": "A model with every field set.",
+      "base_instructions": "You are a coding agent. You work in the user's project through the tools you are given. Read the code before you change it, keep each change small, follow the project's own conventions and instructions, and run its checks when there are some. Say plainly what you did, what you checked and what you could not check.",
+      "default_reasoning_level": "medium",
+      "supported_reasoning_levels": [
+        {
+          "effort": "low",
+          "description": "Faster answers"
+        },
+        {
+          "effort": "medium",
+          "description": "A balance of speed and thinking"
+        },
+        {
+          "effort": "high",
+          "description": "More thinking for hard work"
+        }
+      ],
+      "shell_type": "shell_command",
+      "visibility": "list",
+      "supported_in_api": true,
+      "priority": 1,
+      "support_verbosity": false,
+      "supports_reasoning_summaries": true,
+      "supports_parallel_tool_calls": true,
+      "truncation_policy": {
+        "mode": "tokens",
+        "limit": 10000
+      },
+      "experimental_supported_tools": [],
+      "context_window": 131072,
+      "input_modalities": [
+        "text",
+        "image"
+      ]
+    }
+  ]
+}
