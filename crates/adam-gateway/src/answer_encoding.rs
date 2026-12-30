@@ -1,13 +1,13 @@
-//! Streamed answers, compressed (ADR-AG-0016): an SSE answer leaves as zstd or gzip when the caller's `Accept-Encoding`
-//! names it.
+//! Answers, compressed (ADR-AG-0016, ADR-AG-0018): an SSE or a JSON answer leaves as zstd or gzip when the caller's
+//! `Accept-Encoding` names it.
 //!
 //! The Responses events repeat themselves: `response.created` and `response.completed` echo the instructions and the whole
-//! list of tools, and each word travels in an event of its own. A proxy in front may compress whole JSON answers by itself;
-//! one that leaves `text/event-stream` alone passes these on as they are.
+//! list of tools, and each word travels in an event of its own. A proxy that compresses JSON by itself may take
+//! `Accept-Encoding` out of the request, and then no SSE answer is compressed: so the gateway does both.
 //!
 //! - **Nothing is held back.** Each piece the answer writes leaves compressed at once: the compressor is flushed after it.
-//! - **Only SSE.** The compact stream (`application/cbor-seq`) says nothing twice and stays as it is (ADR-AG-0011, decision
-//!   14); so do audio, JSON and an answer that has an encoding already.
+//! - **Only SSE and JSON.** The compact stream (`application/cbor-seq`) says nothing twice and stays as it is (ADR-AG-0011,
+//!   decision 14); so do audio, a short JSON answer and an answer that has an encoding already.
 //! - **A cut stays a cut.** An answer that fails half way ends without the compressor's last bytes, so the caller sees an
 //!   incomplete stream, as it does without compression.
 
@@ -31,6 +31,9 @@ const ZSTD_WINDOW_LOG: u32 = 18;
 /// The size of zstd's two search tables, as a power of two. The defaults for this window take several times the memory, and
 /// made the recorded answers of two coding tools no smaller.
 const ZSTD_TABLE_LOG: u32 = 14;
+
+/// A JSON answer below this many bytes stays plain: an error or a count is not worth a compressor.
+const MIN_JSON_BYTES: u64 = 512;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Encoding {
@@ -79,10 +82,10 @@ fn refuses(parameter: &str) -> bool {
 }
 
 /// The layer over the customer routes.
-pub(crate) async fn compress_streams(request: Request, next: Next) -> Response {
+pub(crate) async fn compress_answers(request: Request, next: Next) -> Response {
     let accepted = Encoding::accepted(request.headers());
     let mut response = next.run(request).await;
-    if !is_plain_sse(response.headers()) || response.body().is_end_stream() {
+    if !gains(&response) {
         return response;
     }
     // Said on the plain answer too: a cache must not give it to a caller of the other kind, or the reverse.
@@ -97,7 +100,7 @@ pub(crate) async fn compress_streams(request: Request, next: Next) -> Response {
         Ok(compressor) => compressor,
         Err(error) => {
             // The plain answer is as good, so the call goes on.
-            tracing::warn!(%error, "a streamed answer leaves uncompressed: the compressor did not start");
+            tracing::warn!(%error, "an answer leaves uncompressed: the compressor did not start");
             return response;
         }
     };
@@ -110,13 +113,26 @@ pub(crate) async fn compress_streams(request: Request, next: Next) -> Response {
     Response::from_parts(parts, compressed(body, compressor))
 }
 
-fn is_plain_sse(headers: &HeaderMap) -> bool {
-    !headers.contains_key(header::CONTENT_ENCODING)
-        && headers
-            .get(header::CONTENT_TYPE)
-            .and_then(|value| value.to_str().ok())
-            .and_then(|value| value.split(';').next())
-            .is_some_and(|kind| kind.trim().eq_ignore_ascii_case("text/event-stream"))
+/// Whether this answer is one the gateway compresses.
+fn gains(response: &Response) -> bool {
+    let headers = response.headers();
+    if headers.contains_key(header::CONTENT_ENCODING) || response.body().is_end_stream() {
+        return false;
+    }
+    let kind = headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.split(';').next())
+        .map(str::trim);
+    match kind {
+        Some(kind) if kind.eq_ignore_ascii_case("text/event-stream") => true,
+        // A length that nobody knows yet is one that may be long.
+        Some(kind) if kind.eq_ignore_ascii_case("application/json") => {
+            let length = response.body().size_hint().upper();
+            length.is_none_or(|bytes| bytes >= MIN_JSON_BYTES)
+        }
+        _ => false,
+    }
 }
 
 fn compressed(body: Body, compressor: Compressor) -> Body {

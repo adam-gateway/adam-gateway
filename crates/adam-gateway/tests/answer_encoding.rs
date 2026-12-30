@@ -1,4 +1,4 @@
-//! Streamed answers, compressed for the caller that asks (ADR-AG-0016), over a real socket. The rules of the header and the
+//! Answers, compressed for the caller that asks (ADR-AG-0016, ADR-AG-0018), over a real socket. The rules of the header and the
 //! flush after each piece are tested beside the code (`answer_encoding.rs`).
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -130,20 +130,48 @@ async fn the_first_words_leave_before_the_answer_ends() {
 }
 
 #[tokio::test]
-async fn what_is_not_an_sse_answer_stays_as_it_is() {
+async fn a_whole_json_answer_is_compressed_too_and_says_the_same() {
+    let harness = start(Options::default()).await;
+    let list = |accept: &'static str| {
+        let request = harness
+            .client
+            .get(format!("{}/openai/v1/models", harness.base))
+            .header("accept-encoding", accept);
+        async move { request.send().await.unwrap() }
+    };
+    let plain = list("identity").await;
+    assert_eq!(encoding(&plain), None);
+    assert!(varies(&plain));
+    let plain = plain.text().await.unwrap();
+    assert!(plain.len() >= 512, "{}", plain.len());
+    for expected in ["zstd", "gzip"] {
+        let answer = list(expected).await;
+        assert_eq!(encoding(&answer), Some(expected));
+        assert!(varies(&answer));
+        let length = answer.headers().get("content-length").cloned();
+        let packed = answer.bytes().await.unwrap();
+        assert!(packed.len() < plain.len());
+        if let Some(length) = length {
+            assert_eq!(length.to_str().unwrap(), packed.len().to_string());
+        }
+        assert_eq!(unpacked(expected, &packed), plain);
+    }
+}
+
+#[tokio::test]
+async fn a_short_answer_and_a_compact_stream_stay_as_they_are() {
     let harness = start(Options::default()).await;
     let accept = "gzip, zstd";
-    let whole = json!({"model": "m-json", "input": "hi"});
-    let answer = ask(&harness, "/openai/v1/responses", &whole, Some(accept)).await;
-    assert_eq!(encoding(&answer), None);
-    let models = harness
+    let missing = harness
         .client
-        .get(format!("{}/openai/v1/models", harness.base))
+        .get(format!("{}/openai/v1/models/none", harness.base))
         .header("accept-encoding", accept)
         .send()
         .await
         .unwrap();
-    assert_eq!(encoding(&models), None);
+    assert_eq!(missing.status(), 404);
+    assert_eq!(encoding(&missing), None);
+    assert!(missing.bytes().await.unwrap().len() < 512);
     harness.stub.gate.notify_one();
     let compact = harness
         .post("/openai/v1/responses", &doors()[0].1)
