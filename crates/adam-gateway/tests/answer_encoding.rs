@@ -133,7 +133,7 @@ async fn the_first_words_leave_before_the_answer_ends() {
 async fn what_is_not_an_sse_answer_stays_as_it_is() {
     let harness = start(Options::default()).await;
     let accept = "gzip, zstd";
-    let whole = json!({"model": "m-stream", "input": "hi"});
+    let whole = json!({"model": "m-json", "input": "hi"});
     let answer = ask(&harness, "/openai/v1/responses", &whole, Some(accept)).await;
     assert_eq!(encoding(&answer), None);
     let models = harness
