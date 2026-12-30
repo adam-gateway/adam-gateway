@@ -631,6 +631,89 @@ fn the_rules_of_the_list_for_codex() {
     assert!(speech.contains("models[0].codex"), "{speech}");
 }
 
+/// `RICH`, offered to Codex a second time as `rich-1-quick`, which starts at the effort `low`.
+fn rich_twice() -> String {
+    format!(
+        "{RICH}    codex:\n      name: Rich in Codex\n      also:\n        - {{ id: rich-1-quick, name: Quick in Codex, description: For quick work., priority: 2, defaultEffort: low }}\n"
+    )
+}
+
+#[test]
+fn codex_can_be_offered_one_model_under_a_second_name() {
+    let list = adam_gateway::codex_models::list(&load(&rich_twice()).expect("valid").models);
+    let [first, second] = list["models"].as_array().unwrap().as_slice() else {
+        panic!("two rows: {list}");
+    };
+    assert_eq!(first["slug"], "rich-1");
+    let mut expected = first.clone();
+    expected["slug"] = json!("rich-1-quick");
+    expected["display_name"] = json!("Quick in Codex");
+    expected["description"] = json!("For quick work.");
+    expected["priority"] = json!(2);
+    expected["default_reasoning_level"] = json!("low");
+    assert_eq!(second, &expected);
+}
+
+#[test]
+fn the_rules_of_a_second_name_for_codex() {
+    for (from, to, key) in [
+        (
+            "id: rich-1-quick",
+            "id: rich-1",
+            "models[0].codex.also[0].id",
+        ),
+        ("id: rich-1-quick", "id: ' '", "models[0].codex.also[0].id"),
+        (
+            "id: rich-1-quick",
+            "id: codex.json",
+            "models[0].codex.also[0].id",
+        ),
+        (
+            "id: rich-1-quick",
+            "id: own.mine",
+            "models[0].codex.also[0].id",
+        ),
+        (
+            "name: Quick in Codex",
+            "name: ' '",
+            "models[0].codex.also[0].name",
+        ),
+        (
+            "defaultEffort: low",
+            "defaultEffort: max",
+            "models[0].codex.also[0].defaultEffort",
+        ),
+    ] {
+        let errors = errors_of(&rich_twice().replace(from, to));
+        assert!(errors.contains(key), "{to}: {errors}");
+    }
+    // A later model may not take the id either.
+    let taken = MINIMAL.replace("id: minimal-1", "id: rich-1-quick");
+    let errors = errors_of(&format!("{}{taken}", rich_twice()));
+    assert!(errors.contains("codex.also[0].id"), "{errors}");
+}
+
+#[tokio::test]
+async fn a_call_to_the_second_name_is_a_call_to_the_model() {
+    let harness = start(Options {
+        models: Some(load(&rich_twice()).expect("valid").models),
+        ..Options::default()
+    })
+    .await;
+    let get = |path: &'static str| {
+        let request = harness
+            .client
+            .get(format!("{}/openai/v1/models{path}", harness.base));
+        async move { request.send().await.unwrap().json::<Value>().await.unwrap() }
+    };
+    assert_eq!(get("/rich-1-quick").await, get("/rich-1").await);
+    assert_eq!(
+        get("").await["data"].as_array().unwrap().len(),
+        1,
+        "the model list keeps one entry"
+    );
+}
+
 #[tokio::test]
 async fn codex_reads_its_list_with_or_without_a_key() {
     let harness = start(Options {

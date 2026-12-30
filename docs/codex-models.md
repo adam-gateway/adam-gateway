@@ -22,9 +22,27 @@ models:
 | `name` | The name in Codex's menu | Required |
 | `description` | The line under the name | The model's `description` |
 | `priority` | The place in the menu, lowest first | `0`; equal ones keep the order of the file |
+| `also` | More rows for the same model | None |
 
 A model without `codex` isn't in the list. A person's own model isn't either. The model list at `GET /openai/v1/models`
 doesn't change.
+
+## Offer one model under two names
+
+Codex refuses a list in which two rows have the same id (seen with Codex 0.180.0). So each row in `also` has its own:
+
+```yaml
+    codex:
+      name: Example Model
+      also:
+        - id: example-model-quick
+          name: Example Model, quick
+          defaultEffort: low
+```
+
+`name`, `description` and `priority` work as above. `defaultEffort` is the level Codex starts with, and must be one the
+model lists. A call to `example-model-quick` is a call to `example-model`: the price, the limits and the usage records are
+the model's. `GET /openai/v1/models` doesn't list the second id.
 
 ## Use it in Codex
 
