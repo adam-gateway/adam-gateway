@@ -1,5 +1,12 @@
 # Changelog
 
+## [6.24.0](https://github.com/vaam-apps/adam-gateway/compare/adam-gateway-v6.23.0...adam-gateway-v6.24.0) (2026-12-30)
+
+
+### Features
+
+* **models:** list the models in the shape Codex reads ([#211](https://github.com/vaam-apps/adam-gateway/issues/211)) ([84b7093](https://github.com/vaam-apps/adam-gateway/commit/84b7093d19a315ad7d53283cb053106e2eeeb53f))
+
 ## [6.23.0](https://github.com/vaam-apps/adam-gateway/compare/adam-gateway-v6.22.0...adam-gateway-v6.23.0) (2026-12-30)
 
 
