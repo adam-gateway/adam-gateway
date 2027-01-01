@@ -1,5 +1,17 @@
 # Changelog
 
+## [6.28.0](https://github.com/adam-gateway/adam-gateway/compare/adam-gateway-v6.27.0...adam-gateway-v6.28.0) (2027-01-01)
+
+
+### Features
+
+* **gateway:** a call that gave no answer leaves a record of its own ([#228](https://github.com/adam-gateway/adam-gateway/issues/228)) ([e29a0dd](https://github.com/adam-gateway/adam-gateway/commit/e29a0ddb1902d066890718de4cd2e66d0eb091b9))
+
+
+### Continuous Integration
+
+* publish from adam-gateway/adam-gateway ([#224](https://github.com/adam-gateway/adam-gateway/issues/224)) ([8011372](https://github.com/adam-gateway/adam-gateway/commit/80113724cc45926a9f5a1d334ac69e5dc6ef2f46))
+
 ## [6.27.0](https://github.com/vaam-apps/adam-gateway/compare/adam-gateway-v6.26.0...adam-gateway-v6.27.0) (2026-12-30)
 
 
