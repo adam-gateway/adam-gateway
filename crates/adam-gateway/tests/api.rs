@@ -315,6 +315,26 @@ async fn a_caller_that_leaves_after_the_usage_is_still_recorded() {
     drop(stream);
     let events = harness.usage.wait_for(1).await;
     assert_eq!(events.len(), 1);
+    assert!(harness.usage.failures().await.is_empty());
+}
+
+#[tokio::test]
+async fn a_caller_that_leaves_before_the_end_made_no_failed_call() {
+    let harness = start(Options::default()).await;
+    let response = harness
+        .post(
+            "/openai/v1/responses",
+            &json!({"model": "m-stream", "input": "hi", "stream": true}),
+        )
+        .send()
+        .await
+        .unwrap();
+    let mut stream = response.bytes_stream();
+    let _ = stream.next().await;
+    drop(stream);
+    harness.stub.gate.notify_one();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(harness.usage.failures().await.is_empty());
 }
 
 #[tokio::test]
@@ -333,6 +353,44 @@ async fn a_providers_own_error_is_passed_through_and_not_metered() {
     assert_eq!(body["error"]["message"], "slow down");
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert!(harness.usage.events().await.is_empty());
+    let failures = harness.usage.wait_for_failures(1).await;
+    assert_eq!(failures.len(), 1, "one failed call");
+    let failed = &failures[0];
+    assert_eq!(
+        (
+            failed.account_id.as_str(),
+            failed.model.as_str(),
+            failed.operation,
+            failed.status,
+            failed.error_code
+        ),
+        ("acc_test", "m-fail", "responses", 429, "provider_limited")
+    );
+    assert_eq!(failed.azp.as_deref(), Some("phone"));
+    let record = serde_json::to_string(failed).unwrap();
+    assert!(
+        !record.contains("slow down"),
+        "the provider's words stay out: {record}"
+    );
+}
+
+#[tokio::test]
+async fn a_call_that_was_answered_or_refused_before_the_provider_is_no_failed_call() {
+    let harness = start(Options::default()).await;
+    for (model, want) in [("m-json", 200), ("no-such-model", 404)] {
+        let response = harness
+            .post(
+                "/openai/v1/responses",
+                &json!({"model": model, "input": "hi"}),
+            )
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), want);
+    }
+    assert_eq!(harness.usage.wait_for(1).await.len(), 1);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(harness.usage.failures().await.is_empty());
 }
 
 #[tokio::test]

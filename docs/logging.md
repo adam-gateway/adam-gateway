@@ -43,6 +43,21 @@ after. The DEBUG and TRACE events are not built while their level is off.
 When an adapter has no place for a part of the request, the gateway answers `400` `unsupported_for_model` and calls no provider.
 It logs that at WARN with `reason`, a fixed sentence that names the part and never its value.
 
+## A call that gave no answer
+
+A text call that passed the gateway's own checks and then failed leaves one log record with the event name
+`another.llm_gateway.call_failed`. It goes where the usage records go. It is not usage: it has no token count, and no debit is made
+from it. One call has a usage record or this one, never both.
+
+| Attribute | Meaning |
+|---|---|
+| `account_id`, `member_id`, `project_id`, `azp`, `app`, `model`, `event_id`, `occurred_at`, `operation`, `duration_ms` | as in the usage record |
+| `status` | the HTTP status the caller got; 200 for a stream that broke after it began |
+| `error_code` | `provider_rejected_request`, `provider_limited`, `provider_unavailable`, `provider_failed`, `interrupted`, or the `error.code` of the gateway's own refusal |
+
+The provider's words are never in it. A call the caller left, a call refused before the gateway chose to ask a provider (no
+balance, a rate limit, an unknown model) and a speech or transcription call leave no such record.
+
 ## Examples
 
 ```sh

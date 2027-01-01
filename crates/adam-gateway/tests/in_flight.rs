@@ -495,6 +495,13 @@ impl UsageSink for HeldSink {
         self.gate.notified().await;
         self.inner.record(event).await
     }
+
+    async fn record_failure(
+        &self,
+        call: adam_gateway::usage::FailedCall,
+    ) -> Result<(), UsageError> {
+        self.inner.record_failure(call).await
+    }
 }
 
 #[tokio::test]
