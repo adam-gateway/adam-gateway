@@ -269,6 +269,7 @@ pub struct UsageTap {
     meta: ResponseMeta,
     progress: Option<Usage>,
     ended: bool,
+    failed: bool,
 }
 
 impl UsageTap {
@@ -285,12 +286,25 @@ impl UsageTap {
                 Event::Created { meta, .. } => self.meta.merge(meta),
                 Event::Done { meta, .. } | Event::Failed { meta } => {
                     self.ended = true;
+                    self.failed |= matches!(event, Event::Failed { .. });
                     self.meta.merge(meta);
                 }
                 Event::Progress { usage } => self.progress = Some(*usage),
                 _ => {}
             }
         }
+    }
+
+    /// Whether the provider said the answer failed.
+    #[must_use]
+    pub fn failed(&self) -> bool {
+        self.failed
+    }
+
+    /// Whether the answer's own end was seen, a success or a failure.
+    #[must_use]
+    pub fn ended(&self) -> bool {
+        self.ended
     }
 
     /// What was seen.

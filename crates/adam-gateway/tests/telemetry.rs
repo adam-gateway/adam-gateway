@@ -444,6 +444,54 @@ async fn the_usage_event_is_a_log_record_of_facts_and_the_account() {
 }
 
 #[tokio::test]
+async fn a_failed_call_is_a_log_record_of_its_own_name_with_no_count_and_no_provider_text() {
+    let (pipes, exporters) = pipelines();
+    let sink = adam_gateway::usage::OtelLogSink::new(&pipes.telemetry());
+    let harness = start(Options {
+        pipelines: Some(pipes),
+        usage: Some(std::sync::Arc::new(sink)),
+        ..Options::default()
+    })
+    .await;
+    let response = harness
+        .post(
+            "/openai/v1/responses",
+            &json!({"model": "m-fail", "input": SECRET_PROMPT}),
+        )
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 429);
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    harness.pipelines.flush();
+    let logs = exporters.logs.get_emitted_logs().unwrap();
+    assert_eq!(logs.len(), 1, "one record");
+    let record = &logs[0].record;
+    assert_eq!(record.event_name(), Some("another.llm_gateway.call_failed"));
+    let attrs: BTreeMap<String, String> = record
+        .attributes_iter()
+        .map(|(k, v)| (k.to_string(), format!("{v:?}")))
+        .collect();
+    let names: Vec<&str> = attrs.keys().map(String::as_str).collect();
+    assert_eq!(
+        names,
+        [
+            "account_id",
+            "azp",
+            "duration_ms",
+            "error_code",
+            "event_id",
+            "model",
+            "occurred_at",
+            "operation",
+            "status"
+        ]
+    );
+    assert!(attrs["status"].contains("429"));
+    assert!(attrs["error_code"].contains("provider_limited"));
+}
+
+#[tokio::test]
 async fn no_prompt_instruction_answer_or_key_is_in_any_signal() {
     let (pipes, exporters) = pipelines();
     let sink = adam_gateway::usage::OtelLogSink::new(&pipes.telemetry());

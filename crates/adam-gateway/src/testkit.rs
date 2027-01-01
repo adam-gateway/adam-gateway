@@ -9,12 +9,13 @@ use crate::budget::{BudgetDecision, BudgetSource, BudgetUnavailable};
 use crate::document::{DocumentError, DocumentKind, DocumentLimits, DocumentText, DocumentTextOut};
 use crate::file_source::{FileSource, FileSourceError, StoredFile};
 use crate::identity::Caller;
-use crate::usage::{UsageError, UsageEvent, UsageSink};
+use crate::usage::{FailedCall, UsageError, UsageEvent, UsageSink};
 
 /// A usage sink that keeps what it is given.
 #[derive(Debug, Default)]
 pub struct MemoryUsageSink {
     events: Mutex<Vec<UsageEvent>>,
+    failures: Mutex<Vec<FailedCall>>,
 }
 
 impl MemoryUsageSink {
@@ -35,12 +36,34 @@ impl MemoryUsageSink {
         }
         self.events().await
     }
+
+    /// Wait (up to two seconds) until `count` failed calls are in, then return them.
+    pub async fn wait_for_failures(&self, count: usize) -> Vec<FailedCall> {
+        for _ in 0..200 {
+            let failures = self.failures().await;
+            if failures.len() >= count {
+                return failures;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        self.failures().await
+    }
+
+    /// The failed calls recorded so far.
+    pub async fn failures(&self) -> Vec<FailedCall> {
+        self.failures.lock().await.clone()
+    }
 }
 
 #[async_trait]
 impl UsageSink for MemoryUsageSink {
     async fn record(&self, event: UsageEvent) -> Result<(), UsageError> {
         self.events.lock().await.push(event);
+        Ok(())
+    }
+
+    async fn record_failure(&self, call: FailedCall) -> Result<(), UsageError> {
+        self.failures.lock().await.push(call);
         Ok(())
     }
 }
@@ -52,6 +75,10 @@ pub struct FailingUsageSink;
 #[async_trait]
 impl UsageSink for FailingUsageSink {
     async fn record(&self, _event: UsageEvent) -> Result<(), UsageError> {
+        Err(UsageError::Unavailable)
+    }
+
+    async fn record_failure(&self, _call: FailedCall) -> Result<(), UsageError> {
         Err(UsageError::Unavailable)
     }
 }

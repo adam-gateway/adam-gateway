@@ -775,6 +775,11 @@ impl UsageSink for DebitingSink {
         self.inner.record(event).await
     }
 
+    /// A failed call is not usage: nothing goes to the debit queue.
+    async fn record_failure(&self, call: crate::usage::FailedCall) -> Result<(), UsageError> {
+        self.inner.record_failure(call).await
+    }
+
     fn debits(&self) -> bool {
         true
     }

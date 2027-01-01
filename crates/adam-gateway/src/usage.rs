@@ -153,6 +153,52 @@ fn is_zero(value: &u64) -> bool {
     *value == 0
 }
 
+/// One text call that reached the provider step and gave the caller no answer. It is no usage: it has no token count, has an
+/// event name of its own ([`FAILED_EVENT_NAME`]), and no debit is ever made from it. A call has a [`UsageEvent`] or one of
+/// these, never both. It says what failed in a fixed word, never the provider's text, which can quote the prompt.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct FailedCall {
+    /// The account the call would have been booked to.
+    pub account_id: String,
+    /// The person who made the call, when the account is not theirs alone: a shared project's or an account's member.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub member_id: Option<String>,
+    /// The shared project or the key's budget the call was made in, when there is one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
+    /// The model the caller asked for (the catalogue id).
+    pub model: String,
+    /// The client the person used, when the verifier named one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub azp: Option<String>,
+    /// The coding tool the call says it comes from ([`UsageEvent::app`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub app: Option<&'static str>,
+    /// The gateway's own id for the call.
+    pub event_id: String,
+    /// When the call ended.
+    pub occurred_at: DateTime<Utc>,
+    /// The front door the caller used ([`UsageEvent::operation`]).
+    pub operation: &'static str,
+    /// Milliseconds from the request's arrival to the failure.
+    pub duration_ms: u64,
+    /// The HTTP status the caller got. 200 for a stream that broke after it began.
+    pub status: u16,
+    /// Why, one stable word: the `error.code` of the gateway's own refusal, or `provider_rejected_request`,
+    /// `provider_limited`, `provider_unavailable`, `provider_failed` or `interrupted` for the provider's.
+    pub error_code: &'static str,
+}
+
+/// The word for a provider's own error status.
+#[must_use]
+pub fn provider_error_code(status: u16) -> &'static str {
+    match status {
+        429 => "provider_limited",
+        400..=499 => "provider_rejected_request",
+        _ => "provider_unavailable",
+    }
+}
+
 /// A sink could not take an event. Names no value.
 #[derive(Debug, thiserror::Error)]
 pub enum UsageError {
@@ -171,6 +217,12 @@ pub trait UsageSink: Send + Sync {
     /// # Errors
     /// [`UsageError::Unavailable`] when it could not be kept.
     async fn record(&self, event: UsageEvent) -> Result<(), UsageError>;
+
+    /// Take one failed call. A sink that wraps another one passes it on, and debits nothing.
+    ///
+    /// # Errors
+    /// [`UsageError::Unavailable`] when it could not be kept.
+    async fn record_failure(&self, call: FailedCall) -> Result<(), UsageError>;
 
     /// Whether this sink debits what it records: the debit's meters are then `<event_id>:<meter>`, so a front door may
     /// tell the caller the `event_id` as the call's `billing_id`. A sink that only logs says no, and so does the default.
@@ -208,10 +260,8 @@ impl JsonLinesSink {
     }
 }
 
-#[async_trait]
-impl UsageSink for JsonLinesSink {
-    async fn record(&self, event: UsageEvent) -> Result<(), UsageError> {
-        let mut line = serde_json::to_vec(&event).map_err(|_| UsageError::Unavailable)?;
+impl JsonLinesSink {
+    async fn write(&self, mut line: Vec<u8>) -> Result<(), UsageError> {
         line.push(b'\n');
         // One `write_all` of a whole line on an `O_APPEND` file: lines of concurrent calls never interleave.
         let mut file = self.file.lock().await;
@@ -219,6 +269,30 @@ impl UsageSink for JsonLinesSink {
             .await
             .map_err(|_| UsageError::Unavailable)?;
         file.flush().await.map_err(|_| UsageError::Unavailable)
+    }
+}
+
+#[async_trait]
+impl UsageSink for JsonLinesSink {
+    async fn record(&self, event: UsageEvent) -> Result<(), UsageError> {
+        self.write(serde_json::to_vec(&event).map_err(|_| UsageError::Unavailable)?)
+            .await
+    }
+
+    /// The line has `"event": "another.llm_gateway.call_failed"`, which no usage line has.
+    async fn record_failure(&self, call: FailedCall) -> Result<(), UsageError> {
+        #[derive(Serialize)]
+        struct Line {
+            event: &'static str,
+            #[serde(flatten)]
+            call: FailedCall,
+        }
+        let line = Line {
+            event: FAILED_EVENT_NAME,
+            call,
+        };
+        self.write(serde_json::to_vec(&line).map_err(|_| UsageError::Unavailable)?)
+            .await
     }
 }
 
@@ -247,6 +321,9 @@ pub const OCCURRED_AT_ATTRIBUTE: &str = "occurred_at";
 
 /// The event name of the record.
 pub const USAGE_EVENT_NAME: &str = "another.llm_gateway.usage";
+
+/// The event name of a failed call's record: not the usage one, so nothing that prices or debits usage reads it.
+pub const FAILED_EVENT_NAME: &str = "another.llm_gateway.call_failed";
 
 #[async_trait]
 impl UsageSink for OtelLogSink {
@@ -358,6 +435,47 @@ impl UsageSink for OtelLogSink {
         {
             record.set_trace_context(trace, span, None);
         }
+        self.logger.emit(record);
+        Ok(())
+    }
+
+    async fn record_failure(&self, call: FailedCall) -> Result<(), UsageError> {
+        use opentelemetry::Key;
+        use opentelemetry::logs::{AnyValue, LogRecord as _, Logger as _, Severity};
+
+        let mut record = self.logger.create_log_record();
+        record.set_event_name(FAILED_EVENT_NAME);
+        record.set_severity_number(Severity::Info);
+        record.set_severity_text("INFO");
+        let mut attributes: Vec<(Key, AnyValue)> = vec![
+            ("account_id".into(), call.account_id.into()),
+            ("model".into(), call.model.into()),
+            ("event_id".into(), call.event_id.into()),
+            (
+                OCCURRED_AT_ATTRIBUTE.into(),
+                call.occurred_at
+                    .to_rfc3339_opts(SecondsFormat::Nanos, true)
+                    .into(),
+            ),
+            ("operation".into(), call.operation.into()),
+            (
+                "duration_ms".into(),
+                AnyValue::Int(i64::try_from(call.duration_ms).unwrap_or(i64::MAX)),
+            ),
+            ("status".into(), AnyValue::Int(i64::from(call.status))),
+            ("error_code".into(), call.error_code.into()),
+        ];
+        for (name, value) in [
+            ("member_id", call.member_id),
+            ("project_id", call.project_id),
+            ("azp", call.azp),
+            ("app", call.app.map(str::to_owned)),
+        ] {
+            if let Some(value) = value {
+                attributes.push((name.into(), value.into()));
+            }
+        }
+        record.add_attributes(attributes);
         self.logger.emit(record);
         Ok(())
     }

@@ -19,6 +19,7 @@
 //! | metrics, as the **client** of the provider | `gen_ai.client.inference.duration`, `.time_to_first_chunk`, `.usage.*`, `.operation.*` | |
 //! | metrics, as the **model server** of the caller | `gen_ai.server.request.duration`, `gen_ai.server.time_to_first_token`, `gen_ai.server.time_per_output_token` | |
 //! | log record | `another.llm_gateway.usage` | the usage facts ([`crate::usage`]); **no cost** |
+//! | log record | `another.llm_gateway.call_failed` | a call that gave no answer: who, which model, a status and a fixed word ([`crate::usage::FailedCall`]) |
 //!
 //! **Prompts and completions are never exported.** The opt-in attributes and events
 //! (`gen_ai.input.messages`, `gen_ai.output.messages`, `gen_ai.system_instructions`,

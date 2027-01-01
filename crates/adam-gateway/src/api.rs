@@ -36,7 +36,7 @@ use crate::routing::{RouteKey, Routing};
 use crate::signed_agents::SignedCall;
 use crate::telemetry::{CallObs, InferenceTarget, Outcome, Telemetry};
 use crate::tokens::ResponseMeta;
-use crate::usage::{UsageEvent, UsageSink};
+use crate::usage::{FailedCall, UsageEvent, UsageSink};
 use crate::wire::Wire;
 
 /// The largest request body: a long conversation with images is megabytes, not hundreds.
@@ -878,8 +878,70 @@ impl Admitted {
 }
 
 /// The provider call and the recorder of [`forward`], for a request that was admitted. `endpoint` is `None` for a
-/// create, or the optional endpoint the call is for.
+/// create, or the optional endpoint the call is for. A call that ends here without an answer leaves a [`FailedCall`]; one that
+/// has an answer leaves it, or its usage event, when the answer ends ([`Recorder::finish`]).
 pub(crate) async fn dispatch(
+    gateway: &Arc<Gateway>,
+    headers: &HeaderMap,
+    admitted: Admitted,
+    operation: &'static str,
+    stream: bool,
+    endpoint: Option<ResponsesEndpoint>,
+    obs: &mut CallObs,
+) -> Result<(Answer, Arc<ModelEntry>), GatewayError> {
+    let caller = admitted.caller.clone();
+    let model = admitted.entry.id.clone();
+    let sent = send(gateway, headers, admitted, operation, stream, endpoint, obs).await;
+    if let Err(error) = &sent {
+        let failure = Failure {
+            operation,
+            duration_ms: obs.timings().0,
+            status: error.status().as_u16(),
+            error_code: error.code(),
+        };
+        spawn_failure(
+            gateway,
+            failure.of(caller, model, crate::billing_id::new_billing_id()),
+        );
+    }
+    sent
+}
+
+/// How a call failed.
+struct Failure {
+    operation: &'static str,
+    duration_ms: u64,
+    status: u16,
+    error_code: &'static str,
+}
+
+impl Failure {
+    /// The record of it, for the person who made the call and the account that would have paid.
+    fn of(self, caller: Caller, model: String, event_id: String) -> FailedCall {
+        let billed = caller.billed();
+        let (project_id, member_id) = match billed.project {
+            Some(project) => (Some(project.project_id), Some(project.member_id)),
+            None => (None, billed.member_id),
+        };
+        FailedCall {
+            account_id: billed.account_id,
+            member_id,
+            project_id,
+            model,
+            azp: billed.azp,
+            app: billed.app,
+            event_id,
+            occurred_at: chrono::Utc::now(),
+            operation: self.operation,
+            duration_ms: self.duration_ms,
+            status: self.status,
+            error_code: self.error_code,
+        }
+    }
+}
+
+/// The work of [`dispatch`].
+async fn send(
     gateway: &Arc<Gateway>,
     headers: &HeaderMap,
     admitted: Admitted,
@@ -1134,7 +1196,13 @@ pub(crate) async fn dispatch(
                 Some(id) => crate::billing_id::stamp_body(body, id),
                 None => body,
             };
-            recorder.finish(meta, None);
+            // A whole body whose own `status` is `failed`.
+            let broken = meta
+                .finish_reasons
+                .iter()
+                .any(|reason| reason == "error")
+                .then_some("provider_failed");
+            recorder.finish(meta, None, broken);
             if let Some(keep) = keep
                 && status.is_success()
             {
@@ -1390,9 +1458,11 @@ impl Recorder {
     /// End the call. A 2xx answer with a usage count: hand the facts to the sink from a task of its
     /// own, so a slow sink never delays the caller. The gateway prices nothing. A 2xx answer without a
     /// count: nothing can be priced, and that is a metric and a warning, never a silent zero. A
-    /// provider's error is not metered. The call's slot of the in-flight cap goes back after the usage event, and so the
+    /// provider's error is not metered: it leaves a [`FailedCall`]. The call's slot of the in-flight cap goes back after the usage event, and so the
     /// debit, has gone to the sink; with no event, at the end of this.
-    fn finish(self, meta: ResponseMeta, error_type: Option<String>) {
+    ///
+    /// `broken` says why a stream that began with a 2xx gave no whole answer, when it did not.
+    fn finish(self, meta: ResponseMeta, error_type: Option<String>, broken: Option<&'static str>) {
         let Self {
             gateway,
             entry,
@@ -1420,6 +1490,24 @@ impl Recorder {
             }
         }
         let trace = obs.trace_ids();
+        // A call that is metered is never also a failed one.
+        let error_code = if (200..300).contains(&status) {
+            broken.filter(|_| meta.usage.is_none())
+        } else {
+            Some(crate::usage::provider_error_code(status))
+        };
+        if let Some(error_code) = error_code {
+            let failure = Failure {
+                operation,
+                duration_ms: obs.timings().0,
+                status,
+                error_code,
+            };
+            spawn_failure(
+                &gateway,
+                failure.of(caller.clone(), entry.id.clone(), event_id.clone()),
+            );
+        }
         if (200..300).contains(&status) {
             match meta.usage {
                 None => {
@@ -1495,6 +1583,21 @@ pub(crate) fn spawn_record(
             tracing::error!(event_id = %id, "a usage event was not kept");
         }
         drop(slot);
+    });
+}
+
+/// Hand a failed call to the usage sink from a task of its own, so a slow sink never delays the caller.
+fn spawn_failure(gateway: &Arc<Gateway>, call: FailedCall) {
+    let sink = Arc::clone(&gateway.usage);
+    let telemetry = gateway.telemetry.clone();
+    let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+        telemetry.usage_sink_failure();
+        return;
+    };
+    runtime.spawn(async move {
+        if sink.record_failure(call).await.is_err() {
+            telemetry.usage_sink_failure();
+        }
     });
 }
 
@@ -1618,6 +1721,14 @@ impl Drop for Tapped {
         if let Some(recorder) = self.recorder.take() {
             // A stream dropped before its end is a caller that went away, unless the provider cut it.
             let caller_left = self.error.is_none() && !self.done;
+            // A caller that left before the end is no failure. One that left after the provider's own error is.
+            let broken = if self.tap.failed() {
+                Some("provider_failed")
+            } else if !caller_left && !self.tap.ended() {
+                Some("interrupted")
+            } else {
+                None
+            };
             let error = self
                 .error
                 .take()
@@ -1630,7 +1741,7 @@ impl Drop for Tapped {
             } else {
                 self.tap.finish()
             };
-            recorder.finish(meta, error);
+            recorder.finish(meta, error, broken);
         }
     }
 }

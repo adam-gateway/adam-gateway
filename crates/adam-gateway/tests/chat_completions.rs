@@ -325,6 +325,21 @@ async fn a_cut_stream_and_an_error_chunk_end_the_compact_stream_with_an_error_an
     );
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert!(chat.usage.events().await.is_empty());
+    let mut failures: Vec<_> = chat
+        .usage
+        .failures()
+        .await
+        .into_iter()
+        .map(|call| (call.model, call.status, call.error_code))
+        .collect();
+    failures.sort();
+    assert_eq!(
+        failures,
+        [
+            ("m-cut".to_owned(), 200, "interrupted"),
+            ("m-error".to_owned(), 200, "provider_failed"),
+        ]
+    );
 }
 
 #[tokio::test]
