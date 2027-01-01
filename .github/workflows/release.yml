@@ -173,4 +173,4 @@ jobs:
           tools/ci/pin-chart.sh "${VERSION}" "${DIGEST}" "${RUNNER_TEMP}/chart"
           helm package "${RUNNER_TEMP}/chart/adam-gateway" --destination "${RUNNER_TEMP}/out"
           echo "${TOKEN}" | helm registry login ghcr.io --username "${ACTOR}" --password-stdin
-          helm push "${RUNNER_TEMP}/out/adam-gateway-${VERSION}.tgz" oci://ghcr.io/vaam-apps/charts
+          helm push "${RUNNER_TEMP}/out/adam-gateway-${VERSION}.tgz" oci://ghcr.io/adam-gateway/charts
