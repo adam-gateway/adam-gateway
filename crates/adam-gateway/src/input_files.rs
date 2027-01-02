@@ -21,6 +21,9 @@
 //! named in a marked line, `[file <h16> "<name>" <type>: sent earlier, not resent]`, so the model knows it exists. Only a part
 //! that names a `file_id` counts: an inline file is already in the body, which the body limit bounds.
 //!
+//! **A file that was removed.** One that an earlier turn names and the store does not have any more is named the same way,
+//! `sent earlier, not available any more`. In the newest turn it is refused: the person asks about it now.
+//!
 //! **What a replica holds.** The bytes in flight are counted against a budget of [`BUDGET_BYTES`] (256 MiB). A call that cannot
 //! get its share in [`BUDGET_WAIT`] is refused with `file_budget_busy` (503, retryable). The share is held by the returned
 //! [`Held`] until the caller drops it, once the upstream request has been sent.
@@ -261,14 +264,18 @@ impl Files {
             let newest = newest_turn(request);
             let order = priority(&named, newest);
             let (fetch, left_out) = order.split_at(order.len().min(self.max_files));
-            let fetched = self.fetch_all(source, caller, fetch).await?;
+            let fetched = self.fetch_all(source, caller, fetch, newest).await?;
             let mut total = 0usize;
-            for (slot, (file, share)) in fetch.iter().zip(fetched) {
+            for (slot, found) in fetch.iter().zip(fetched) {
                 let part = part_at(request, slot);
+                let Some((file, share)) = found else {
+                    replaced.push((slot.item, slot.part, marked(slot, part, "unknown", GONE)));
+                    continue;
+                };
                 let size = file.bytes.len();
                 if total + size > self.max_bytes {
                     let kind = plain_type(&file);
-                    replaced.push((slot.item, slot.part, not_resent(slot, part, &kind)));
+                    replaced.push((slot.item, slot.part, marked(slot, part, &kind, NOT_RESENT)));
                     drop(share);
                     continue;
                 }
@@ -279,7 +286,11 @@ impl Files {
             }
             for slot in left_out {
                 let part = part_at(request, slot);
-                replaced.push((slot.item, slot.part, not_resent(slot, part, "unknown")));
+                replaced.push((
+                    slot.item,
+                    slot.part,
+                    marked(slot, part, "unknown", NOT_RESENT),
+                ));
             }
         }
 
@@ -297,22 +308,28 @@ impl Files {
         Ok(held)
     }
 
-    /// Read the files of `slots`, all at once, each holding its share of the budget while it is read.
+    /// Read the files of `slots`, all at once, each holding its share of the budget while it is read. `None` is a file of a turn
+    /// before `newest` that is not there any more: the person removed it, and the conversation that names it goes on.
     async fn fetch_all(
         &self,
         source: &dyn FileSource,
         caller: &Caller,
         slots: &[&Slot],
-    ) -> Result<Vec<(StoredFile, Share)>, FileRefusal> {
+        newest: usize,
+    ) -> Result<Vec<Option<(StoredFile, Share)>>, FileRefusal> {
         let reads = slots.iter().map(|slot| async move {
             let (raw, _) = slot.id.as_ref().ok_or(FileRefusal::NotFound)?;
             let mut share = self.reserve(MAX_FILE_BYTES).await?;
-            let file = source
+            let file = match source
                 .fetch(caller, raw, MAX_FILE_BYTES)
                 .await
-                .map_err(FileRefusal::from)?;
+                .map_err(FileRefusal::from)
+            {
+                Err(FileRefusal::NotFound) if slot.item < newest => return Ok(None),
+                other => other?,
+            };
             share.shrink_to(file.bytes.len().div_ceil(UNIT));
-            Ok::<_, FileRefusal>((file, share))
+            Ok::<_, FileRefusal>(Some((file, share)))
         });
         futures_util::future::join_all(reads)
             .await
@@ -492,8 +509,13 @@ fn plain_type(file: &StoredFile) -> String {
     }
 }
 
-/// The marked line that stands for a file this call does not carry.
-fn not_resent(slot: &Slot, part: &Value, media_type: &str) -> Value {
+/// What the marked line says of a file that is left out of a call for its size or number.
+const NOT_RESENT: &str = "not resent";
+/// What it says of a file of an earlier turn that the store does not have any more.
+const GONE: &str = "not available any more";
+
+/// The marked line that stands for a file this call does not carry, and `why`.
+fn marked(slot: &Slot, part: &Value, media_type: &str, why: &str) -> Value {
     let fence = slot
         .id
         .as_ref()
@@ -501,7 +523,7 @@ fn not_resent(slot: &Slot, part: &Value, media_type: &str) -> Value {
     let name = safe_name(filename(part));
     json!({
         "type": "input_text",
-        "text": format!("[file {fence} \"{name}\" {media_type}: sent earlier, not resent]"),
+        "text": format!("[file {fence} \"{name}\" {media_type}: sent earlier, {why}]"),
     })
 }
 
