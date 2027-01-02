@@ -511,6 +511,48 @@ async fn the_newest_turn_comes_first_and_the_rest_is_named_not_sent() {
 }
 
 #[tokio::test]
+async fn a_file_removed_since_an_earlier_turn_is_named_and_the_chat_goes_on() {
+    let picture = |id: &str| json!({"type": "input_image", "file_id": id});
+    let files = files_of(
+        FilesMode::Extract,
+        Some(source(vec![(
+            ACCOUNT,
+            id(3),
+            stored("text/plain", b"file number 3"),
+        )])),
+    );
+    let (harness, _) = gateway(Some(files), false).await;
+    // Files 1 and 2 were sent in turn 1, and the person has removed both since.
+    let input = json!([
+        user(&[file_part(&id(1)), picture(&id(2))]),
+        {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "ok"}]},
+        user(&[file_part(&id(3))]),
+    ]);
+    let response = create(&harness, input.clone(), json!({})).await;
+    assert_eq!(response.status(), 200, "{}", response.text().await.unwrap());
+    let sent = upstream_input(&harness).await;
+    assert!(text_of(&sent[2]["content"][0]).contains("file number 3"));
+    for part in [0, 1] {
+        let line = text_of(&sent[0]["content"][part]);
+        assert!(line.starts_with("[file "), "{line}");
+        assert!(line.ends_with("not available any more]"), "{line}");
+    }
+
+    // One that the newest turn names is still a refusal: the person asks about it now.
+    let gone_now = json!([user(&[file_part(&id(3))]), user(&[file_part(&id(1))])]);
+    let response = create(&harness, gone_now, json!({})).await;
+    assert_eq!(response.status(), 404);
+
+    // A store that is away is never taken for a file that is gone.
+    let (down, _) = gateway(
+        Some(files_of(FilesMode::Extract, Some(Arc::new(Down)))),
+        false,
+    )
+    .await;
+    assert_eq!(create(&down, input, json!({})).await.status(), 503);
+}
+
+#[tokio::test]
 async fn a_byte_budget_cuts_a_call_before_the_count_does() {
     let big = vec![b'a'; 600];
     let list = vec![

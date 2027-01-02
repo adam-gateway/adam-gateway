@@ -81,6 +81,13 @@ model knows it exists:
 [file <first 16 hex digits of its hash> "<name>" <type>: sent earlier, not resent]
 ```
 
+A file of an **earlier** turn that the store does not have any more, because the person removed it, is named the same way, so the
+conversation goes on. One that the newest turn names is refused (`input_file_not_found`).
+
+```
+[file <first 16 hex digits of its hash> "<name>" unknown: sent earlier, not available any more]
+```
+
 Only a part that names a `file_id` counts: an inline file is already in the body, which the 32 MiB body limit bounds. A replica
 also counts the bytes of resolved files in flight against a budget of 256 MiB. A call that cannot get its share in 5 seconds is
 refused with `503 file_budget_busy` and `Retry-After: 1`.
@@ -90,7 +97,7 @@ refused with `503 file_budget_busy` and `Retry-After: 1`.
 | Code | Status | When |
 |---|---|---|
 | `input_file_unsupported` | 400 | `files: refuse`; a `file_url`; an id with bytes; a file id when no store is configured |
-| `input_file_not_found` | 404 | no such file for this account, or an id that is not one |
+| `input_file_not_found` | 404 | the newest turn names no file of this account, or an id is not one |
 | `input_file_store_unavailable` | 503 | the store did not answer or refused the gateway's key |
 | `input_file_too_large` | 400 | a file or image over 10 MiB, or an image over 16 million pixels |
 | `input_file_type_not_allowed` | 400 | not on the allow-list (PDF, plain text, Markdown, CSV, JSON), an image in `input_file`, or a non-image in `input_image` |
